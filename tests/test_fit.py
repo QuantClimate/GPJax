@@ -1476,3 +1476,77 @@ def test_fit_natgrads_rejects_more_than_one_latent_function():
             num_iters=2,
             verbose=False,
         )
+
+
+@pytest.mark.filterwarnings("ignore:X is not of type float64")
+@pytest.mark.filterwarnings("ignore:y is not of type float64")
+@pytest.mark.parametrize(
+    "kernel_factory",
+    [
+        lambda: gpx.kernels.RationalQuadratic(),
+        lambda: gpx.kernels.Polynomial(),
+        lambda: gpx.kernels.RFF(
+            base_kernel=gpx.kernels.RBF(n_dims=1), num_basis_fns=16, key=jr.key(0)
+        ),
+    ],
+    ids=["RationalQuadratic", "Polynomial", "RFF"],
+)
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+def test_fit_handles_non_array_model_leaves(kernel_factory, dtype) -> None:
+    """fit partitions array leaves before scanning so non-array leaves stay static."""
+    x = jnp.linspace(-3.0, 3.0, 30, dtype=dtype).reshape(-1, 1)
+    noise = 0.1 * jr.normal(jr.key(0), shape=x.shape, dtype=dtype)
+    y = jnp.sin(x) + noise
+    data = Dataset(X=x, y=y)
+
+    kernel = kernel_factory()
+    prior = Prior(mean_function=gpx.mean_functions.Zero(), kernel=kernel)
+    model = prior * Gaussian(obs_stddev=jnp.asarray(0.5, dtype=dtype))
+
+    fitted, history = fit(
+        model=model,
+        objective=_negative_conjugate_mll,
+        train_data=data,
+        optim=ox.adamw(0.05),
+        num_iters=10,
+        verbose=False,
+        key=jr.key(0),
+    )
+
+    assert history.shape == (10,)
+    assert bool(jnp.all(jnp.isfinite(history)))
+    assert float(history[-1]) < float(history[0])
+    assert type(fitted.prior.kernel) is type(kernel)
+
+
+@pytest.mark.filterwarnings("ignore:X is not of type float64")
+def test_fit_handles_graph_kernel_static_int_leaf() -> None:
+    """fit handles models whose modules carry bare Python int leaves (GraphKernel)."""
+    laplacian = jnp.array(
+        [
+            [1.0, -1.0, 0.0, 0.0],
+            [-1.0, 2.0, -1.0, 0.0],
+            [0.0, -1.0, 2.0, -1.0],
+            [0.0, 0.0, -1.0, 1.0],
+        ]
+    )
+    x = jnp.array([[0], [1], [2], [3]], dtype=jnp.int32)
+    y = jnp.array([[0.1], [0.4], [0.8], [1.1]], dtype=jnp.float64)
+    data = Dataset(X=x, y=y)
+
+    kernel = gpx.kernels.GraphKernel(laplacian=laplacian)
+    model = Prior(mean_function=gpx.mean_functions.Zero(), kernel=kernel) * Gaussian()
+
+    fitted, history = fit(
+        model=model,
+        objective=_negative_conjugate_mll,
+        train_data=data,
+        optim=ox.adam(0.05),
+        num_iters=10,
+        verbose=False,
+        key=jr.key(0),
+    )
+
+    assert history.shape == (10,)
+    assert bool(jnp.all(jnp.isfinite(history)))
+    assert fitted.prior.kernel.num_vertex == 4
