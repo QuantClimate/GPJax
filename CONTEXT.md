@@ -32,8 +32,18 @@ functions are independent and share one kernel and one mean function.
 outputs at N inputs in one flat vector: all N values of latent function (or
 output) 0, then all N of latent function 1, and so on (index l · N + n). Every
 predictive over more than one latent function or output uses this order: the
-`Categorical` likelihood, `ICMKernel`, `LCMKernel` and OILMM. Get an (N, L)
-array with `values.reshape(L, N).T`.
+`Categorical` likelihood, `ICMKernel`, `LCMKernel`, OILMM and independent
+outputs. Get an (N, L) array with `values.reshape(L, N).T`.
+
+**independent outputs** — the Q columns of the training targets of an exact
+model whose kernel has one output and whose likelihood is a `Gaussian` with
+one noise variance: y_q = f_q(x) + ε_q, with f_1, …, f_Q independent draws of
+the one prior and the same noise variance for every column. The outputs share
+the kernel, the mean function, the noise variance and so one Cholesky factor.
+The evidence is the sum of the Q single-output evidences. The predictive is
+in blocked order with covariance I_Q ⊗ Σ*. It is the model of GPflow's `GPR`
+with a matrix `Y`. No coregionalisation: for correlated outputs, use
+`ICMKernel` or `LCMKernel` with `MultiOutputGaussian`.
 
 **Categorical likelihood** — the multi-class classification likelihood
 p(y = c | f) = softmax(f)_c, with one latent function f_c per class and C

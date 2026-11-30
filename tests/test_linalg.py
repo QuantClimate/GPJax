@@ -334,3 +334,31 @@ def test_block_diag_diagonal_matches_dense():
     second_block = lx.DiagonalLinearOperator(jnp.array([5.0, 6.0, 7.0]))
     op = BlockDiag([first_block, second_block])
     assert jnp.allclose(lx.diagonal(op), jnp.array([4.0, 3.0, 5.0, 6.0, 7.0]))
+
+
+# --- lx.diagonal on Kronecker ---
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+def test_kronecker_diagonal_matches_dense(dtype):
+    first = lx.MatrixLinearOperator(jnp.array([[4.0, 1.0], [1.0, 3.0]], dtype=dtype))
+    second = lx.MatrixLinearOperator(
+        jnp.array([[2.0, 0.5, 0.0], [0.5, 5.0, 1.0], [0.0, 1.0, 7.0]], dtype=dtype)
+    )
+    op = Kronecker(first, second)
+    diagonal = lx.diagonal(op)
+    assert diagonal.dtype == dtype
+    np.testing.assert_allclose(diagonal, jnp.diagonal(op.as_matrix()), rtol=1e-6)
+
+
+def test_kronecker_diagonal_does_not_densify(monkeypatch):
+    """The diagonal of I_Q ⊗ B reads only the diagonals of the two factors."""
+    identity = lx.IdentityLinearOperator(jax.ShapeDtypeStruct((4,), jnp.float64))
+    second = lx.MatrixLinearOperator(jnp.array([[2.0, 0.5], [0.5, 3.0]]))
+    op = Kronecker(identity, second)
+
+    def refuse(_self):
+        raise AssertionError("lx.diagonal of a Kronecker formed the dense matrix")
+
+    monkeypatch.setattr(Kronecker, "as_matrix", refuse)
+    np.testing.assert_allclose(lx.diagonal(op), jnp.tile(jnp.array([2.0, 3.0]), 4))

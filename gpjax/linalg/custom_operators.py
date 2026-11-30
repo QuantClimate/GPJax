@@ -172,3 +172,9 @@ def _has_unit_diagonal_kronecker(op):
 @lx.diagonal.register(BlockDiag)
 def _diagonal_blockdiag(op):
     return jnp.concatenate([lx.diagonal(block) for block in op.blocks])
+
+
+@lx.diagonal.register(Kronecker)
+def _diagonal_kronecker(op):
+    # The diagonal of A ⊗ B is diag(A) ⊗ diag(B); neither factor is densified.
+    return jnp.kron(lx.diagonal(op.A), lx.diagonal(op.B))
