@@ -220,6 +220,10 @@ print(f"Lengthscale, values at points: {point_lengthscale * earth_radius_km:.0f}
 print(f"Lengthscale, cell averages:    {cell_lengthscale * earth_radius_km:.0f} km")
 
 # %% [markdown]
+# The field has the shorter lengthscale. A mean over a cell is smoother than the
+# field, so the model that reads each mean as a value learns a field that is too
+# smooth.
+#
 # ## Predicting the fine field
 #
 # A model that was conditioned on cell averages predicts the field at points:
@@ -260,7 +264,15 @@ score(from_points, "Values at points")
 score(from_averages, "Cell averages   ")
 
 # %% [markdown]
-# The maps of the error show where the two predictions differ.
+# The model of cell averages has the lower error, and the fraction of the truth
+# inside its two standard deviations is nearer to 95%. The model of values at
+# points is too confident: it takes each cell mean as an exact value of the field
+# at the centre of the cell.
+#
+# The maps of the error show where the two predictions differ. Both have their
+# largest errors where the truth changes over a distance that is less than one
+# cell, such as along the Andes and over the Tibetan Plateau. One mean for each
+# cell does not hold that detail.
 
 # %%
 error_style = dict(
@@ -306,10 +318,16 @@ for prediction, label in [
 ax.set_title(f"Anomaly along {float(truth_line['lat']):.1f}°N")
 ax.set_xlabel("Longitude [degrees east]")
 ax.set_ylabel("Anomaly [K]")
+ax.set_ylim(bottom=-2.0)
 ax.legend(ncols=4, loc="lower center", fontsize="small")
 plt.show()
 
 # %% [markdown]
+# At a peak the prediction from cell averages goes above the cell means, and in a
+# trough it goes below them, as the truth does. The prediction from values at
+# points stays near the cell means. Its band of two standard deviations is also
+# the narrower one, and the truth is outside it more often.
+#
 # ## Does the prediction keep the cell means?
 #
 # A downscaled field must agree with the data it came from: its mean over each
@@ -325,6 +343,10 @@ for prediction, label in [
     print(f"{label}: largest difference {float(abs(difference).max()):.3f} K")
 
 # %% [markdown]
+# The prediction from values at points does not keep the cell means: its mean
+# over a cell can be some tenths of a kelvin from the observation. The prediction
+# from cell averages keeps them much more closely.
+#
 # The model also predicts a cell mean directly, with its variance. With
 # `cell_average=True`, `spec.predict` gives the model the support of each cell of
 # a grid, not a point. The grid can have cells of any size.
@@ -341,6 +363,15 @@ print(
 )
 
 # %% [markdown]
+# The predicted mean of each cell is the observation, and its standard deviation
+# is almost zero. The model finds almost no noise in the cell means, which is
+# correct: we made them from the truth and added no noise.
+#
+# This also explains the small difference that remained in the check before. The
+# model's cell mean uses nine quadrature points, and the check uses the 16 grid
+# points of a cell. The two rules give slightly different means of the same
+# predicted field.
+#
 # ## Points and cells in one dataset
 #
 # Station records are values at points, and they are often used together with a
