@@ -5,9 +5,16 @@
 {
   "name": "skgp-docs",
   "compatibility_date": "2026-11-17",
-  // Serve the docs only on the custom domain, not on workers.dev.
+  // Production is on the custom domain, not on skgp-docs.<subdomain>.workers.dev.
   "workers_dev": false,
-  "preview_urls": false,
+  // Version URLs: Cloudflare serves every uploaded version, production
+  // included, at <version-id>-skgp-docs.<subdomain>.workers.dev. The `preview`
+  // job in .github/workflows/skgp-docs.yml uploads each pull request's build as
+  // an undeployed version with the alias pr-<number>, served at
+  // pr-<number>-skgp-docs.<subdomain>.workers.dev. A change to this value takes
+  // effect at the next `wrangler deploy` (the `deploy` job, on a push to main),
+  // not at a version upload.
+  "preview_urls": true,
   // Cloudflare creates the DNS record and certificate for this hostname.
   "routes": [{ "pattern": "skgp.quantclimate.com", "custom_domain": true }],
   "assets": {
