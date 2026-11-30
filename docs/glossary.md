@@ -92,6 +92,14 @@ natural parameters
   [`VariationalGaussian`](#gpjax.variational_families.VariationalGaussian) and
   [`WhitenedVariationalGaussian`](#gpjax.variational_families.WhitenedVariationalGaussian).
 
+support
+: The points that one observation reads, and the weight of each point. A point
+  observation has a support of one point. An observation that is an average of
+  the latent function over a region, such as a grid cell, has a support of
+  several points in that region, with weights that sum to one. GPJax holds one
+  support in each row of the inputs; see [`gpjax.supports`](reference/supports.md)
+  and [`Averaged`](#gpjax.kernels.Averaged).
+
 variance
 : The kernel hyperparameter $\sigma^2$ setting the marginal variance of the
   process — how far function values stray from the mean. Distinct from the

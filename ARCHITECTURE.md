@@ -47,6 +47,8 @@ Do not add `paramax.unwrap(model)` to a loss, objective, or prediction function 
 
 Kernel categories: `stationary/` (RBF, Matern12/32/52, Periodic, PoweredExponential, RationalQuadratic, White), `nonstationary/` (Linear, Polynomial, ArcCosine), `non_euclidean/` (GraphKernel), `multioutput/` (ICMKernel, LCMKernel), `approximations/` (RFF), `additive/` (OrthogonalAdditiveKernel).
 
+`averaged.py` holds `Averaged`, the kernel of a weighted sum of the process over a support: the points that one observation reads, such as the quadrature points of a grid cell. `gpjax/supports.py` packs one support into each row of `X`, and `mean_functions.Averaged` is the matching mean. No other part of the pipeline knows about supports.
+
 ## Linear algebra (`gpjax/linalg/`)
 
 Built on [Lineax](https://docs.kidger.site/lineax/). Kernel `gram()` returns `lx.AbstractLinearOperator` (typically `lx.MatrixLinearOperator`). Use `.as_matrix()` to materialise. Custom operators: `BlockDiag`, `Kronecker`. Key utilities: `cholesky_factor()` (singledispatch, returns lower-triangular operator), `stabilised_cholesky()`, `logdet()`, `logdet_from_factor()`, `add_jitter()`. Linear solves use `lx.linear_solve()`.

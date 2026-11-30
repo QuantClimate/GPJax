@@ -20,6 +20,10 @@ from gpjax.kernels.additive import (
     OrthogonalAdditiveKernel,
 )
 from gpjax.kernels.approximations import RFF
+from gpjax.kernels.averaged import (
+    Averaged,
+    AveragedKernelComputation,
+)
 from gpjax.kernels.base import (
     AbstractKernel,
     Constant,
@@ -61,6 +65,8 @@ __all__ = [
     "RFF",
     "AbstractKernel",
     "ArcCosine",
+    "Averaged",
+    "AveragedKernelComputation",
     "BasisFunctionComputation",
     "Constant",
     "ConstantDiagonalKernelComputation",
