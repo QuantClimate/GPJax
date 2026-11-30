@@ -5,12 +5,10 @@ name: Test documentation
 on:
   pull_request:
 
-# No `pages: write` / `id-token: write`: this workflow must never be able to
-# touch GitHub Pages. See the artifact step below. The `preview-docs` job
-# grants itself `deployments: write` and is the only job with the Cloudflare
-# token.
-permissions:
-  contents: read
+# Every job grants itself the narrowest scope it needs. No job has
+# `pages: write` / `id-token: write`: this workflow must never be able to touch
+# GitHub Pages. See the artifact step below.
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
@@ -23,6 +21,8 @@ jobs:
     name: Build docs
     timeout-minutes: 45
     runs-on: ubuntu-latest
+    permissions:
+      contents: read # checkout
     steps:
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -127,13 +127,18 @@ jobs:
           retention-days: 7
 
   preview-docs:
-    # Uploads the PR's smoke render as a new, undeployed version of the
-    # `gpjax-docs` Worker (docs/wrangler.jsonc). Cloudflare serves it only at
-    # the Version URL pr-<number>-gpjax-docs.<subdomain>.workers.dev;
-    # production changes only in the `deploy-docs` job of build_docs.yml.
-    # Ported from impulso's `preview-docs` job
-    # (../impulso/.github/workflows/main.yml). Fork and Dependabot PRs get no
-    # Cloudflare secrets, so this job skips them.
+    # Uploads the PR's smoke render as an undeployed version of the
+    # `gpjax-docs` Worker (docs/wrangler.jsonc). Cloudflare serves that version
+    # at the Version URL pr-<number>-gpjax-docs.<subdomain>.workers.dev, and
+    # the PR links to it. Production changes only in the `deploy-docs` job of
+    # build_docs.yml. Ported from impulso's `preview-docs` job
+    # (../impulso/.github/workflows/main.yml).
+    #
+    # The Cloudflare token is the one `deploy-docs` uses: Cloudflare has no
+    # scope that uploads a version but cannot deploy it. Fork PRs, and runs
+    # that Dependabot starts, get no Actions secrets, so this job skips them.
+    # Any other PR author can already edit this workflow, so the token gives
+    # them no new access.
     name: Preview docs
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository
@@ -143,7 +148,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read # checkout, for docs/wrangler.jsonc
-      deployments: write # the "View deployment" link on the PR
+    # GitHub creates the deployment for this environment, which puts a
+    # "View deployment" link to the Version URL on the PR.
     environment:
       name: docs-preview
       url: ${{ steps.upload.outputs.url }}
@@ -164,7 +170,7 @@ jobs:
         with:
           node-version: 24
 
-      - name: Upload a preview version to Cloudflare
+      - name: Upload an undeployed version to Cloudflare
         id: upload
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -176,8 +182,8 @@ jobs:
             --preview-alias "pr-${PR_NUMBER}"
           url=$(jq -r 'select(.type == "version-upload") | .preview_alias_url // empty' "$WRANGLER_OUTPUT_FILE_PATH")
           if [ -z "$url" ]; then
-            echo "::error::Cloudflare returned no Version URL. Version URLs need \"preview_urls\": true in docs/wrangler.jsonc."
+            echo "::error::Cloudflare returned no Version URL. A push-to-main deploy with \"preview_urls\": true in docs/wrangler.jsonc turns Version URLs on; on the PR that sets it, rerun this job after that deploy."
             exit 1
           fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
-          echo "Docs preview (smoke render): $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "Version URL of the docs smoke render: $url" >> "$GITHUB_STEP_SUMMARY"
