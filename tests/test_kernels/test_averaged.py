@@ -41,10 +41,13 @@ import lineax as lx
 import numpy as np
 import pytest
 
-# With x64 off, a kernel parameter asks for float64 and JAX gives float32.
-pytestmark = pytest.mark.filterwarnings(
-    "ignore:Explicitly requested dtype float64:UserWarning"
-)
+# With x64 off, a kernel parameter asks for float64 and JAX gives float32, and
+# a Dataset warns that its arrays are not float64.
+pytestmark = [
+    pytest.mark.filterwarnings("ignore:Explicitly requested dtype float64:UserWarning"),
+    pytest.mark.filterwarnings("ignore:X is not of type float64:UserWarning"),
+    pytest.mark.filterwarnings("ignore:y is not of type float64:UserWarning"),
+]
 
 
 @pytest.fixture(params=[jnp.float32, jnp.float64], ids=["float32", "float64"])
