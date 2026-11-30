@@ -72,6 +72,7 @@ jobs:
 
       # `deploy` reads this on main, and `preview` reads it on a pull request.
       - name: Upload the docs build
+        if: github.ref == 'refs/heads/main' || github.event_name == 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: docs-html
@@ -119,12 +120,12 @@ jobs:
         run: npx --yes wrangler@4.145.0 deploy --config skgp/docs/wrangler.jsonc
 
   preview:
-    # Uploads the pull request's build as an undeployed version of the
+    # This job uploads the pull request's build as an undeployed version of the
     # `skgp-docs` Worker (skgp/docs/wrangler.jsonc). Cloudflare serves that
     # version at the Version URL pr-<number>-skgp-docs.<subdomain>.workers.dev,
     # and the pull request links to it. Production changes only in `deploy`.
     #
-    # The Cloudflare token is the one `deploy` uses: Cloudflare has no scope
+    # The Cloudflare token is the one `deploy` uses. Cloudflare has no scope
     # that uploads a version but cannot deploy it. Fork pull requests, and runs
     # that Dependabot starts, get no Actions secrets, so this job skips them.
     # Any other pull request author can already edit this workflow, so the
@@ -171,13 +172,13 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           npx --yes wrangler@4.145.0 versions upload --config skgp/docs/wrangler.jsonc \
-            --preview-alias "pr-${PR_NUMBER}"
+            --preview-alias "pr-${PULL_REQUEST_NUMBER}"
           url=$(jq -r 'select(.type == "version-upload") | .preview_alias_url // empty' "$WRANGLER_OUTPUT_FILE_PATH")
           if [ -z "$url" ]; then
-            echo "::error::Cloudflare returned no Version URL. A push-to-main deploy with \"preview_urls\": true in skgp/docs/wrangler.jsonc turns Version URLs on; on the pull request that sets it, rerun this job after that deploy."
+            echo "::error::Cloudflare returned no Version URL, so Version URLs are off for the skgp-docs Worker. A push-to-main deploy with \"preview_urls\": true in skgp/docs/wrangler.jsonc turns them on."
             exit 1
           fi
           echo "url=$url" >> "$GITHUB_OUTPUT"

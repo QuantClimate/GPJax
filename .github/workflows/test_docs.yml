@@ -2,6 +2,8 @@ name: Test documentation
 
 # Pull-request docs gate: the smoke half of impulso's `build-docs` conditional
 # (../impulso/.github/workflows/main.yml). Fast render, warnings as errors.
+# The `preview-docs` job then puts the smoke render on a Cloudflare Version
+# URL, which the pull request links to.
 on:
   pull_request:
 
@@ -119,7 +121,7 @@ jobs:
         # actions/deploy-pages: GitHub Pages "preview" deployments are
         # unsupported on this plan and silently deploy to the production URL,
         # so the job that used to live here was replacing the published docs
-        # with a PR's smoke render.
+        # with a pull request's smoke render.
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: docs-smoke-render
@@ -127,18 +129,18 @@ jobs:
           retention-days: 7
 
   preview-docs:
-    # Uploads the PR's smoke render as an undeployed version of the
-    # `gpjax-docs` Worker (docs/wrangler.jsonc). Cloudflare serves that version
-    # at the Version URL pr-<number>-gpjax-docs.<subdomain>.workers.dev, and
-    # the PR links to it. Production changes only in the `deploy-docs` job of
-    # build_docs.yml. Ported from impulso's `preview-docs` job
-    # (../impulso/.github/workflows/main.yml).
+    # This job uploads the pull request's smoke render as an undeployed version
+    # of the `gpjax-docs` Worker (docs/wrangler.jsonc). Cloudflare serves that
+    # version at the Version URL pr-<number>-gpjax-docs.<subdomain>.workers.dev,
+    # and the pull request links to it. Production changes only in the
+    # `deploy-docs` job of build_docs.yml. Ported from impulso's `preview-docs`
+    # job (../impulso/.github/workflows/main.yml).
     #
-    # The Cloudflare token is the one `deploy-docs` uses: Cloudflare has no
-    # scope that uploads a version but cannot deploy it. Fork PRs, and runs
-    # that Dependabot starts, get no Actions secrets, so this job skips them.
-    # Any other PR author can already edit this workflow, so the token gives
-    # them no new access.
+    # The Cloudflare token is the one `deploy-docs` uses. Cloudflare has no
+    # scope that uploads a version but cannot deploy it. Fork pull requests,
+    # and runs that Dependabot starts, get no Actions secrets, so this job
+    # skips them. Any other pull request author can already edit this
+    # workflow, so the token gives them no new access.
     name: Preview docs
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository
@@ -149,7 +151,7 @@ jobs:
     permissions:
       contents: read # checkout, for docs/wrangler.jsonc
     # GitHub creates the deployment for this environment, which puts a
-    # "View deployment" link to the Version URL on the PR.
+    # "View deployment" link to the Version URL on the pull request.
     environment:
       name: docs-preview
       url: ${{ steps.upload.outputs.url }}
@@ -176,13 +178,13 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-output.ndjson
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           npx --yes wrangler@4.145.0 versions upload --config docs/wrangler.jsonc \
-            --preview-alias "pr-${PR_NUMBER}"
+            --preview-alias "pr-${PULL_REQUEST_NUMBER}"
           url=$(jq -r 'select(.type == "version-upload") | .preview_alias_url // empty' "$WRANGLER_OUTPUT_FILE_PATH")
           if [ -z "$url" ]; then
-            echo "::error::Cloudflare returned no Version URL. A push-to-main deploy with \"preview_urls\": true in docs/wrangler.jsonc turns Version URLs on; on the PR that sets it, rerun this job after that deploy."
+            echo "::error::Cloudflare returned no Version URL, so Version URLs are off for the gpjax-docs Worker. A push-to-main deploy with \"preview_urls\": true in docs/wrangler.jsonc turns them on."
             exit 1
           fi
           echo "url=$url" >> "$GITHUB_OUTPUT"

@@ -8,7 +8,7 @@
   "workers_dev": false,
   // Version URLs: Cloudflare serves every uploaded version, production
   // included, at <version-id>-gpjax-docs.<subdomain>.workers.dev. The
-  // `preview-docs` job in .github/workflows/test_docs.yml uploads each PR's
+  // `preview-docs` job in .github/workflows/test_docs.yml uploads each pull request's
   // smoke render as an undeployed version with the alias pr-<number>, served
   // at pr-<number>-gpjax-docs.<subdomain>.workers.dev. A change to this value
   // takes effect at the next `wrangler deploy` (the `deploy-docs` job, on a
