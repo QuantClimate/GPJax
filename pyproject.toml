@@ -164,7 +164,7 @@ Source = "https://github.com/QuantClimate/GPJax"
 module-root = ""
 # The source distribution also carries the tests, so that a downstream build
 # (for example, a conda-forge recipe) can run them.
-source-include = ["tests/**", "CHANGELOG.md", "CITATION.bib"]
+source-include = ["tests/**", "reproductions/**", "CHANGELOG.md", "CITATION.bib"]
 
 [tool.poe.tasks]
 # Run Github actions locally
@@ -175,23 +175,23 @@ help = "Run Github actions locally"
 # Formatting tasks
 [tool.poe.tasks.format]
 sequence = [
-  { cmd = "ruff check --select I --fix ./gpjax ./tests ./benchmarks" },
-  { cmd = "ruff format ./gpjax ./tests ./benchmarks" }
+  { cmd = "ruff check --select I --fix ./gpjax ./tests ./benchmarks ./reproductions" },
+  { cmd = "ruff format ./gpjax ./tests ./benchmarks ./reproductions" }
 ]
 help = "Format code using ruff"
 
 # Linting tasks
 [tool.poe.tasks.lint]
 sequence = [
-  { cmd = "ruff format --check --diff ./gpjax ./tests ./benchmarks" },
-  { cmd = "ruff check --fix ./gpjax ./tests ./benchmarks" }
+  { cmd = "ruff format --check --diff ./gpjax ./tests ./benchmarks ./reproductions" },
+  { cmd = "ruff check --fix ./gpjax ./tests ./benchmarks ./reproductions" }
 ]
 help = "Check code formatting and style"
 
 [tool.poe.tasks.lint-ci]
 sequence = [
-  { cmd = "ruff format --check --diff ./gpjax ./tests ./benchmarks" },
-  { cmd = "ruff check --no-fix ./gpjax ./tests ./benchmarks" }
+  { cmd = "ruff format --check --diff ./gpjax ./tests ./benchmarks ./reproductions" },
+  { cmd = "ruff check --no-fix ./gpjax ./tests ./benchmarks ./reproductions" }
 ]
 help = "Check code formatting and style without mutating files (used by CI)"
 

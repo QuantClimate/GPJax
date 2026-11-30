@@ -988,3 +988,179 @@ def test_sparse_sample_approx_rejects_more_than_one_latent_function():
     posterior = family.condition(three_class_data())
     with pytest.raises(ValueError, match="one latent function"):
         posterior.sample_approx(num_samples=2, key=jr.key(0))
+
+
+# --- Conditioning on independent outputs (training targets with Q > 1 columns) ---
+
+_NUM_INDEPENDENT_OUTPUTS = 3
+
+
+def _allow_float32_warnings(test):
+    """Ignore the warnings that a float32 dataset and model give by design."""
+    for message in (
+        "X is not of type float64",
+        "y is not of type float64",
+        "Explicitly requested dtype float64",
+    ):
+        test = pytest.mark.filterwarnings(f"ignore:{message}:UserWarning")(test)
+    return test
+
+
+@pytest.fixture(params=[jnp.float32, jnp.float64], ids=["float32", "float64"])
+def precision(request):
+    """Run the test in one precision, with JAX's 64-bit mode set to match."""
+    dtype = request.param
+    previous = jax.config.jax_enable_x64
+    jax.config.update("jax_enable_x64", dtype == jnp.float64)
+    try:
+        yield dtype
+    finally:
+        jax.config.update("jax_enable_x64", previous)
+
+
+def _tolerance(dtype) -> dict[str, float]:
+    if dtype == jnp.float32:
+        return {"rtol": 1e-4, "atol": 1e-5}
+    return {"rtol": 1e-10, "atol": 1e-12}
+
+
+def _independent_outputs_problem(dtype):
+    """A conjugate model and three target columns that differ in shape."""
+    inputs = jnp.linspace(0.0, 1.0, _NUM_TRAIN, dtype=dtype).reshape(-1, 1)
+    column = inputs[:, 0]
+    targets = jnp.column_stack(
+        [jnp.sin(3.0 * column), jnp.cos(5.0 * column), 0.5 * column**2 - 0.2]
+    )
+    prior = gpx.gps.Prior(
+        mean_function=gpx.mean_functions.Constant(jnp.array(0.4, dtype=dtype)),
+        kernel=gpx.kernels.Matern32(
+            lengthscale=jnp.array(0.8, dtype=dtype),
+            variance=jnp.array(1.3, dtype=dtype),
+        ),
+    )
+    model = prior * gpx.likelihoods.Gaussian(obs_stddev=jnp.array(0.37, dtype=dtype))
+    return model, gpx.Dataset(X=inputs, y=targets)
+
+
+def _single_output_datasets(data: gpx.Dataset) -> list[gpx.Dataset]:
+    return [
+        gpx.Dataset(X=data.X, y=data.y[:, [output]])
+        for output in range(data.y.shape[1])
+    ]
+
+
+@_allow_float32_warnings
+def test_independent_outputs_evidence_is_the_sum_of_single_output_evidences(
+    precision,
+):
+    model, data = _independent_outputs_problem(precision)
+
+    evidence = model.condition(data).log_marginal_likelihood
+    single_output_evidences = [
+        model.condition(single).log_marginal_likelihood
+        for single in _single_output_datasets(data)
+    ]
+
+    assert evidence.dtype == precision
+    np.testing.assert_allclose(
+        evidence, sum(single_output_evidences), **_tolerance(precision)
+    )
+
+
+@_allow_float32_warnings
+def test_independent_outputs_evidence_gradient_is_the_sum_of_single_output_gradients(
+    precision,
+):
+    """The gradient that ``fit`` follows is the sum over the outputs."""
+    model, data = _independent_outputs_problem(precision)
+
+    def evidence(candidate, dataset):
+        return candidate.condition(dataset).log_marginal_likelihood
+
+    gradient = eqx.filter_grad(evidence)(model, data)
+    single_output_gradients = [
+        eqx.filter_grad(evidence)(model, single)
+        for single in _single_output_datasets(data)
+    ]
+    summed = jax.tree.map(lambda *leaves: sum(leaves), *single_output_gradients)
+
+    for actual, expected in zip(
+        jax.tree.leaves(gradient), jax.tree.leaves(summed), strict=True
+    ):
+        np.testing.assert_allclose(actual, expected, **_tolerance(precision))
+
+
+@_allow_float32_warnings
+@pytest.mark.parametrize("covariance", ["dense", "diagonal"])
+def test_independent_outputs_predictive_is_blocked_with_one_shared_covariance(
+    precision, covariance
+):
+    model, data = _independent_outputs_problem(precision)
+    test_inputs = jnp.linspace(-0.1, 1.1, _NUM_TEST, dtype=precision).reshape(-1, 1)
+
+    predictive = model.condition(data)(test_inputs, covariance=covariance)
+    single_output_predictives = [
+        model.condition(single)(test_inputs, covariance="dense")
+        for single in _single_output_datasets(data)
+    ]
+    expected_mean = jnp.concatenate(
+        [single.mean for single in single_output_predictives]
+    )
+    expected_covariance = jax.scipy.linalg.block_diag(
+        *[single.covariance() for single in single_output_predictives]
+    )
+
+    assert predictive.mean.shape == (_NUM_TEST * _NUM_INDEPENDENT_OUTPUTS,)
+    assert predictive.mean.dtype == precision
+    tolerance = _tolerance(precision)
+    np.testing.assert_allclose(predictive.mean, expected_mean, **tolerance)
+    np.testing.assert_allclose(
+        predictive.variance, jnp.diagonal(expected_covariance), **tolerance
+    )
+    np.testing.assert_allclose(
+        predictive.mean.reshape(_NUM_INDEPENDENT_OUTPUTS, _NUM_TEST).T,
+        jnp.column_stack([single.mean for single in single_output_predictives]),
+        **tolerance,
+    )
+    if covariance == "dense":
+        np.testing.assert_allclose(
+            predictive.covariance(), expected_covariance, **tolerance
+        )
+
+
+@_allow_float32_warnings
+def test_independent_outputs_observation_predictive_adds_the_noise_variance(
+    precision,
+):
+    model, data = _independent_outputs_problem(precision)
+    test_inputs = jnp.linspace(-0.1, 1.1, _NUM_TEST, dtype=precision).reshape(-1, 1)
+
+    latent = model.condition(data)(test_inputs, covariance="diagonal")
+    observed = model.likelihood.predict(latent)
+
+    tolerance = _tolerance(precision)
+    np.testing.assert_allclose(observed.mean, latent.mean, **tolerance)
+    np.testing.assert_allclose(
+        observed.variance,
+        latent.variance + jnp.array(0.37, dtype=precision) ** 2,
+        **tolerance,
+    )
+
+
+@_allow_float32_warnings
+def test_independent_outputs_loo_is_blocked_single_output_loo(precision):
+    model, data = _independent_outputs_problem(precision)
+
+    leave_one_out = model.condition(data).loo()
+    expected = jnp.concatenate(
+        [model.condition(single).loo() for single in _single_output_datasets(data)]
+    )
+
+    assert leave_one_out.shape == (_NUM_TRAIN * _NUM_INDEPENDENT_OUTPUTS,)
+    np.testing.assert_allclose(leave_one_out, expected, **_tolerance(precision))
+
+
+def test_sample_approx_refuses_independent_outputs():
+    model, data = _independent_outputs_problem(jnp.float64)
+    with pytest.raises(ValueError, match="does not support independent outputs"):
+        model.condition(data).sample_approx(2, jr.key(1))

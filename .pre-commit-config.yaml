@@ -10,13 +10,13 @@ repos:
         entry: uv run --frozen ruff check
         language: system
         types: [python]
-        files: ^(gpjax|tests|benchmarks|skgp)/
+        files: ^(gpjax|tests|benchmarks|reproductions|skgp)/
       - id: ruff-format
         name: ruff format
         entry: uv run --frozen ruff format
         language: system
         types: [python]
-        files: ^(gpjax|tests|benchmarks)/
+        files: ^(gpjax|tests|benchmarks|reproductions)/
       - id: ruff-format-skgp
         name: ruff format (skgp)
         entry: uv run --frozen ruff format
