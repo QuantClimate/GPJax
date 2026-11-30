@@ -151,11 +151,25 @@ def test_cells_missing_in_all_years_are_skipped():
     )
 
 
-def test_a_cell_missing_in_some_years_only_is_an_error():
+def test_a_training_cell_missing_in_some_years_is_skipped_as_eofs_skips_it():
+    """``eofs`` removes the time mean first, so one missing year makes the cell missing in all years."""
     field = _random_field(5, 30)
     field[3, 1, 1] = np.nan
+
+    patterns, components = fit_emission_patterns(field, 2)
+
+    cell = 1 * _NUMBER_OF_LONGITUDES + 1
+    assert np.isnan(patterns.patterns[:, cell]).all()
+    assert np.isfinite(np.delete(patterns.patterns, cell, axis=1)).all()
+    assert np.isfinite(components).all()
+
+
+def test_projecting_a_field_with_a_cell_missing_in_some_years_is_an_error():
+    patterns, _ = fit_emission_patterns(_random_field(5, 30), 2)
+    new_field = _random_field(6, 10)
+    new_field[3, 1, 1] = np.nan
     with pytest.raises(ValueError, match="missing in some years but not in all"):
-        fit_emission_patterns(field, 2)
+        patterns.principal_components(new_field)
 
 
 def test_training_inputs_join_the_scenarios_in_the_reference_column_order():

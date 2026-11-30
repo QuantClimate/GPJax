@@ -95,7 +95,9 @@ class EmissionPatterns:
     time series of its weight a principal component. The patterns are the right
     singular vectors of the field after the time mean of each grid cell is
     removed. This is ``eofs.standard.Eof`` with no weights, ``center=True`` and
-    ``ddof=1``, as the reference uses it.
+    ``ddof=1``, as the reference uses it. As in ``eofs``, the time mean of a
+    cell that is missing in one training year is NaN, so that cell is missing
+    in all years and has no weight in the patterns.
 
     Attributes:
         patterns: Shape ``(K, C)``: the ``K`` leading patterns over the ``C``
