@@ -4,9 +4,12 @@
 {
   "name": "gpjax-docs",
   "compatibility_date": "2026-09-30",
-  // Serve the docs only on the custom domain, not on workers.dev.
+  // Serve production only on the custom domain, not on workers.dev.
   "workers_dev": false,
-  "preview_urls": false,
+  // PR previews: the `preview-docs` job in .github/workflows/test_docs.yml
+  // uploads each PR's smoke render as an undeployed version, served at
+  // pr-<number>-gpjax-docs.<subdomain>.workers.dev.
+  "preview_urls": true,
   // Cloudflare creates the DNS record and certificate for this hostname.
   "routes": [{ "pattern": "gpjax.quantclimate.com", "custom_domain": true }],
   "assets": {
