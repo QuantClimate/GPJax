@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`GaussianDistribution.kl_divergence` works with `BlockDiag` and `Kronecker`
+  covariances** ([#709](https://github.com/QuantClimate/GPJax/issues/709)).
+  Before, the Cholesky triangular solve raised `NotImplementedError` because
+  `lx.has_unit_diagonal` was not registered for these operators.
+
 - **`fit_scipy` runs L-BFGS-B, as its docstring says**
   ([#837](https://github.com/QuantClimate/GPJax/issues/837)). Before,
   `fit_scipy` gave SciPy no method, so SciPy used BFGS. BFGS can diverge on a
