@@ -8,6 +8,7 @@
    :nosignatures:
 
    AbstractMeanFunction
+   Averaged
    CombinationMeanFunction
    Constant
    ProductMeanFunction

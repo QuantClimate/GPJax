@@ -36,6 +36,11 @@ the training data, and applies the same ones to every new grid. For large grids,
 :meth:`GridSpec.predict` gives the predictive mean and variance in chunks of
 bounded size, and keeps a Dask-backed grid lazy.
 
+A gridded value is often the average of a field over its grid cell, not the
+value at the centre of the cell. :class:`CellAverage` tells :func:`from_xarray`
+to give each cell a support (see :mod:`gpjax.supports`), for a model built with
+:class:`gpjax.kernels.Averaged`.
+
 Requires the optional ``xarray`` extra: ``pip install "gpjax[xarray]"``.
 """
 
@@ -55,6 +60,7 @@ import numpy as np
 
 from gpjax.dataset import Dataset
 from gpjax.distributions import GaussianDistribution
+from gpjax.supports import pack_supports
 from gpjax.typing import (
     Array,
     KeyArray,
@@ -233,6 +239,71 @@ class Cyclic(InputTransform):
         return _substitute(columns, (self.name,), circle)
 
 
+@dataclass(frozen=True)
+class CellAverage:
+    r"""Read each grid cell as the average of the field over the cell.
+
+    A gridded value is often a mean over a grid cell: the output of a climate
+    model, a satellite product or a regridded analysis. It is not the value at
+    the centre of the cell. With a ``CellAverage``, :func:`from_xarray` gives
+    each cell a support (see :mod:`gpjax.supports`): quadrature points in the
+    cell and one weight for each point, which sum to one. Each row of ``X``
+    then holds the support of one cell. Use a model built with
+    :class:`gpjax.kernels.Averaged`, which reads these rows.
+
+    The cell of an averaged input goes from its lower bound to its upper
+    bound. If the input has a CF ``bounds`` attribute that names a variable of
+    the data, the bounds come from that variable. If not, each bound is the
+    midpoint between two adjacent values of the input, and the two end cells
+    are as wide as the nearest spacing. The points in a cell are Gauss-Legendre
+    points. An input that is not averaged has the same value at each point of a
+    cell. The input transforms apply to each point.
+
+    The fitted model predicts the field at points. :meth:`GridSpec.predict`
+    and :meth:`GridSpec.inputs_for` build points by default, and build the
+    cells of the new grid with ``cell_average=True``.
+
+    Attributes:
+        names: The inputs that are averaged over a cell, for example
+            ``["lat", "lon"]``. Each one must have one dim.
+        num_points: The number of points along each averaged input. A cell
+            has ``num_points ** len(names)`` points. One point is the centre
+            of the cell.
+        latitude: The name of the averaged input that is a latitude, in
+            degrees north. Its points are weighted by the cosine of their
+            latitude, so that the average is over the area of the cell on the
+            sphere, and its bounds stay inside [-90, 90]. ``None`` weights a
+            cell as a flat rectangle.
+    """
+
+    names: tp.Sequence[str]
+    num_points: int = 3
+    latitude: str | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.names, str):
+            raise TypeError(
+                f"names must be a list of names, e.g. [{self.names!r}], not a string"
+            )
+        names = tuple(self.names)
+        if not names:
+            raise ValueError("names must name at least one input")
+        if len(set(names)) != len(names):
+            raise ValueError(f"names {list(names)} contain duplicate names")
+        if self.num_points < 1:
+            raise ValueError(f"num_points must be positive, not {self.num_points}")
+        if self.latitude is not None and self.latitude not in names:
+            raise ValueError(
+                f"latitude {self.latitude!r} must be one of the names {list(names)}"
+            )
+        object.__setattr__(self, "names", names)
+
+    @property
+    def points_per_cell(self) -> int:
+        r"""The number of points in the support of one cell."""
+        return self.num_points ** len(self.names)
+
+
 @dataclass(frozen=True, repr=False)
 class GridSpec:
     r"""The labelled grid behind a flattened :class:`~gpjax.dataset.Dataset`.
@@ -255,6 +326,8 @@ class GridSpec:
         n_dropped: Number of grid cells dropped for containing NaN.
         transforms: The input transforms, fitted on the training cells, that
             turn ``inputs`` into the columns of ``X``.
+        support: The :class:`CellAverage` that the training cells were read
+            with, or ``None`` if each cell is a point.
     """
 
     target: str
@@ -266,6 +339,7 @@ class GridSpec:
     mask: np.ndarray
     n_dropped: int
     transforms: tuple[InputTransform, ...] = ()
+    support: CellAverage | None = None
 
     @property
     def n_kept(self) -> int:
@@ -274,7 +348,11 @@ class GridSpec:
 
     @property
     def columns(self) -> tuple[str, ...]:
-        r"""Names of the columns of ``X``, after the input transforms."""
+        r"""Names of the columns of ``X``, after the input transforms.
+
+        With a :class:`CellAverage`, these are the columns of one point. A row
+        of ``X`` holds them once for each point of the cell, then the weights.
+        """
         empty = {name: np.empty(0) for name in self.inputs}
         return tuple(_apply(self.transforms, empty))
 
@@ -282,13 +360,14 @@ class GridSpec:
         r"""Summarise the grid without printing its coordinates or mask."""
         grid = dict(zip(self.dims, self.mask.shape, strict=True))
         columns = "" if self.columns == self.inputs else f", columns={self.columns}"
+        support = "" if self.support is None else f", cell_average={self.support.names}"
         return (
             f"GridSpec(target={self.target!r}, inputs={self.inputs}{columns}, "
-            f"grid={grid}, kept={self.n_kept}, dropped={self.n_dropped})"
+            f"grid={grid}, kept={self.n_kept}, dropped={self.n_dropped}{support})"
         )
 
     def inputs_for(
-        self, obj: xr.Dataset | xr.DataArray
+        self, obj: xr.Dataset | xr.DataArray, *, cell_average: bool = False
     ) -> tuple[Float[Array, "M D"], "GridSpec"]:
         r"""Build prediction inputs on a new grid, encoded as in training.
 
@@ -305,13 +384,19 @@ class GridSpec:
 
         Args:
             obj: Labelled data holding every input named by this spec.
+            cell_average: If the training cells were read with a
+                :class:`CellAverage`, each row is a point by default, and the
+                model predicts the field at that point. With ``True``, each
+                row is the support of one cell of the new grid, and the model
+                predicts the average over that cell.
 
         Returns:
             The ``(M, D)`` prediction inputs and the ``GridSpec`` of the new grid,
             which carries this spec's target name, attributes and transforms.
 
         Raises:
-            ValueError: If an input is missing from ``obj``.
+            ValueError: If an input is missing from ``obj``, or ``cell_average``
+                is ``True`` for a spec without a :class:`CellAverage`.
             TypeError: If an input is non-numeric, or is a datetime now but was
                 not in training (or the reverse).
         """
@@ -319,6 +404,14 @@ class GridSpec:
         grid = xr.broadcast(*variables)[0].transpose(*dims)
         input_matrix = _input_matrix(variables, grid, dims, self.time_origins)
         keep = np.isfinite(input_matrix).all(axis=1)
+        bounds = None
+        if cell_average:
+            bound_arrays = _bound_arrays(
+                dataset, self._cell_average(), self.time_origins
+            )
+            bounds = _bound_matrix(bound_arrays, grid, dims)
+            keep &= np.isfinite(bounds).all(axis=1)
+            bounds = bounds[keep]
         test_spec = replace(
             self,
             target_attrs=dict(self.target_attrs),
@@ -327,7 +420,7 @@ class GridSpec:
             mask=keep.reshape(grid.shape),
             n_dropped=int(keep.size - keep.sum()),
         )
-        return jnp.asarray(self._encode(input_matrix[keep])), test_spec
+        return jnp.asarray(self._encode(input_matrix[keep], bounds)), test_spec
 
     def predict(
         self,
@@ -335,6 +428,7 @@ class GridSpec:
         obj: xr.Dataset | xr.DataArray,
         *,
         chunk_size: int = 4096,
+        cell_average: bool = False,
     ) -> xr.Dataset:
         r"""Predict the mean and variance on a new grid, in chunks.
 
@@ -362,6 +456,10 @@ class GridSpec:
                 and gives the same marginals.
             obj: Labelled data holding every input named by this spec.
             chunk_size: The number of cells given to ``predict_fn`` at once.
+            cell_average: If the training cells were read with a
+                :class:`CellAverage`, the result is the field at the points of
+                the grid by default. With ``True``, it is the average over
+                each cell of the grid.
 
         Returns:
             An ``xr.Dataset`` holding ``{target}_mean`` and ``{target}_variance``
@@ -369,14 +467,22 @@ class GridSpec:
 
         Raises:
             ValueError: If ``chunk_size`` is not positive, an input is missing
-                from ``obj``, or ``predict_fn`` returns the wrong shape.
+                from ``obj``, ``predict_fn`` returns the wrong shape, or
+                ``cell_average`` is ``True`` for a spec without a
+                :class:`CellAverage`.
             TypeError: If an input is non-numeric, or is a datetime now but was
                 not in training (or the reverse).
         """
         if chunk_size < 1:
             raise ValueError(f"chunk_size must be positive, not {chunk_size}")
         dataset, variables, dims = self._grid_of(obj)
-        grid_inputs = [var.transpose(*dims) for var in xr.broadcast(*variables)]
+        arrays = list(variables)
+        if cell_average:
+            # The cell bounds go through `apply_ufunc` with the inputs, so each
+            # Dask block gets the bounds of its own cells.
+            arrays += _bound_arrays(dataset, self._cell_average(), self.time_origins)
+        grid_inputs = [var.transpose(*dims) for var in xr.broadcast(*arrays)]
+        num_inputs = len(self.inputs)
         chunks = _dask_chunks(dataset)
         if chunks:
             # An input that is not a Dask array (always the case for an index
@@ -393,14 +499,21 @@ class GridSpec:
         def predict_block(*blocks: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
             columns = [
                 _encode(name, block.ravel(), self.time_origins)
-                for name, block in zip(self.inputs, blocks, strict=True)
+                for name, block in zip(self.inputs, blocks[:num_inputs], strict=True)
             ]
             input_matrix = np.stack(columns, axis=1)
             keep = np.isfinite(input_matrix).all(axis=1)
+            bounds = None
+            if cell_average:
+                bounds = np.stack(
+                    [block.ravel() for block in blocks[num_inputs:]], axis=1
+                )
+                keep &= np.isfinite(bounds).all(axis=1)
+                bounds = bounds[keep]
             mean = np.full(keep.size, np.nan)
             variance = np.full(keep.size, np.nan)
             if keep.any():
-                inputs = self._encode(input_matrix[keep])
+                inputs = self._encode(input_matrix[keep], bounds)
                 mean[keep], variance[keep] = _in_chunks(moments, inputs, chunk_size)
             shape = blocks[0].shape
             return mean.reshape(shape), variance.reshape(shape)
@@ -541,10 +654,28 @@ class GridSpec:
         )
         return dataset, variables, dims
 
-    def _encode(self, input_matrix: np.ndarray) -> np.ndarray:
-        r"""Apply the fitted transforms to rows of raw inputs."""
+    def _cell_average(self) -> CellAverage:
+        r"""The :class:`CellAverage` of this spec; raise if it has none."""
+        if self.support is None:
+            raise ValueError(
+                "cell_average=True needs a spec with a cell average; give "
+                "support=CellAverage(...) to from_xarray"
+            )
+        return self.support
+
+    def _encode(
+        self, input_matrix: np.ndarray, bounds: np.ndarray | None = None
+    ) -> np.ndarray:
+        r"""Apply the fitted transforms to rows of raw inputs.
+
+        With the cell ``bounds`` of each row, a row of the result is the support
+        of that cell. Without them, it is a point.
+        """
         columns = dict(zip(self.inputs, input_matrix.T, strict=True))
-        return np.stack(list(_apply(self.transforms, columns).values()), axis=1)
+        weights = None
+        if bounds is not None:
+            columns, weights = _cell_points(self._cell_average(), columns, bounds)
+        return _pack(_apply(self.transforms, columns), weights)
 
     def _moments_dataset(
         self, mean: xr.DataArray, variance: xr.DataArray
@@ -609,6 +740,7 @@ def from_xarray(
     inputs: tp.Sequence[str],
     *,
     transforms: tp.Sequence[InputTransform] = (),
+    support: CellAverage | None = None,
     dropna: bool = True,
 ) -> tuple[Dataset, GridSpec]:
     r"""Flatten labelled xarray data into a :class:`~gpjax.dataset.Dataset`.
@@ -619,6 +751,11 @@ def from_xarray(
     timestamp. The ``transforms`` then run in order, fitted on the kept cells,
     to give the columns of ``X``; :attr:`GridSpec.columns` names them.
 
+    By default each cell is a point: its target is the value of the field at the
+    inputs of the cell. With a ``support``, each cell is an average of the field
+    over the cell, and each row of ``X`` holds the support of one cell, for a
+    model built with :class:`gpjax.kernels.Averaged`.
+
     Args:
         obj: The labelled data. A ``DataArray`` must be named, and that name is
             the target.
@@ -627,6 +764,8 @@ def from_xarray(
             of the columns of ``X`` before any transforms.
         transforms: Input transforms, such as :class:`Standardise`,
             :class:`UnitSphere` or :class:`Cyclic`, applied in order.
+        support: A :class:`CellAverage`, to read each cell as an average over
+            the cell. The transforms then apply to each point of a cell.
         dropna: Drop grid cells where the target or any input is NaN. When
             ``False``, such cells raise instead.
 
@@ -638,8 +777,9 @@ def from_xarray(
         ValueError: If a name is missing, ``inputs`` is empty, repeats a name or
             includes the target, an input has a dim the target lacks, a
             ``DataArray`` is unnamed, no cells survive NaN handling (or any
-            NaN is present when ``dropna=False``), or a transform rejects its
-            columns.
+            NaN is present when ``dropna=False``), a transform rejects its
+            columns, or the ``support`` names something that is not an input
+            or whose cell bounds cannot be found.
         TypeError: If ``inputs`` is a single string, or the target or an input
             is not numeric (inputs may also be ``datetime64``).
     """
@@ -665,6 +805,17 @@ def from_xarray(
     outputs = _as_float(target_values.values.reshape(-1, 1), f"target {target!r}")
 
     keep = np.isfinite(input_matrix).all(axis=1) & np.isfinite(outputs[:, 0])
+    bounds = None
+    if support is not None:
+        not_inputs = [name for name in support.names if name not in inputs]
+        if not_inputs:
+            raise ValueError(
+                f"the support averages over {not_inputs}, which are not among "
+                f"the inputs {list(inputs)}"
+            )
+        bound_arrays = _bound_arrays(dataset, support, time_origins)
+        bounds = _bound_matrix(bound_arrays, target_values, dims)
+        keep &= np.isfinite(bounds).all(axis=1)
     n_dropped = int(keep.size - keep.sum())
     if n_dropped and not dropna:
         raise ValueError(
@@ -675,13 +826,16 @@ def from_xarray(
         raise ValueError("no cells are left once NaN cells are dropped")
 
     columns = dict(zip(inputs, input_matrix[keep].T, strict=True))
+    weights = None
+    if support is not None and bounds is not None:
+        columns, weights = _cell_points(support, columns, bounds[keep])
     fitted = []
     for transform in transforms:
         fitted.append(transform.fit(columns))
         columns = fitted[-1](columns)
 
     data = Dataset(
-        X=jnp.asarray(np.stack(list(columns.values()), axis=1)),
+        X=jnp.asarray(_pack(columns, weights)),
         y=jnp.asarray(outputs[keep]),
     )
     spec = GridSpec(
@@ -694,6 +848,7 @@ def from_xarray(
         mask=keep.reshape(target_values.shape),
         n_dropped=n_dropped,
         transforms=tuple(fitted),
+        support=support,
     )
     return data, spec
 
@@ -703,6 +858,150 @@ def _apply(transforms: tp.Sequence[InputTransform], columns: Columns) -> Columns
     for transform in transforms:
         columns = transform(columns)
     return columns
+
+
+def _pack(columns: Columns, weights: np.ndarray | None) -> np.ndarray:
+    r"""Stack ``columns`` into the rows of ``X``.
+
+    With the ``(cells, points)`` ``weights``, the columns hold one value for
+    each point, the points of a cell together, and a row of the result is the
+    support of one cell. Without them, a row is a point.
+    """
+    rows = np.stack(list(columns.values()), axis=1)
+    if weights is None:
+        return rows
+    points = rows.reshape(*weights.shape, rows.shape[1])
+    return np.asarray(pack_supports(points, weights))
+
+
+def _cell_points(
+    support: CellAverage, columns: Columns, bounds: np.ndarray
+) -> tuple[Columns, np.ndarray]:
+    r"""Replace each cell with the quadrature points of its support.
+
+    ``bounds`` holds, for each cell, the lower then the upper bound of each
+    averaged input, in the order of ``support.names``.
+
+    Returns:
+        The columns with one value for each point, the points of a cell
+        together, and the ``(cells, points)`` weights, which sum to one in each
+        cell.
+    """
+    names = tuple(support.names)
+    nodes, node_weights = np.polynomial.legendre.leggauss(support.num_points)
+    # Row `i` gives, for each point of a cell, which node it uses along the
+    # `i`-th averaged input: the points are the tensor product of the nodes.
+    node_of_point = np.indices((support.num_points,) * len(names)).reshape(
+        len(names), -1
+    )
+    weights = np.ones((bounds.shape[0], support.points_per_cell))
+    points = {}
+    for name, values in columns.items():
+        if name not in names:
+            points[name] = np.repeat(values, support.points_per_cell)
+            continue
+        position = names.index(name)
+        lower, upper = bounds[:, 2 * position], bounds[:, 2 * position + 1]
+        centre, half_width = (lower + upper) / 2.0, (upper - lower) / 2.0
+        along_name = node_of_point[position]
+        cell_points = centre[:, None] + half_width[:, None] * nodes[along_name]
+        weights = weights * node_weights[along_name]
+        if name == support.latitude:
+            weights = weights * np.cos(np.deg2rad(cell_points))
+        points[name] = cell_points.ravel()
+    return points, weights / weights.sum(axis=1, keepdims=True)
+
+
+def _bound_arrays(
+    dataset: xr.Dataset,
+    support: CellAverage,
+    time_origins: dict[str, np.datetime64],
+) -> list[xr.DataArray]:
+    r"""The cell bounds of each averaged input, as floats over its dim.
+
+    The result holds the lower then the upper bound of each name of
+    ``support``, in order. A datetime input is in days since its time origin.
+    """
+    arrays = []
+    for name in support.names:
+        coordinate = dataset[name]
+        if coordinate.ndim != 1:
+            raise ValueError(
+                f"a cell average needs {name!r} to have one dim, but it has "
+                f"dims {coordinate.dims}"
+            )
+        bounds_name = coordinate.attrs.get("bounds")
+        if bounds_name in dataset.variables:
+            lower, upper = _stored_bounds(
+                name, coordinate, dataset[bounds_name], time_origins
+            )
+        else:
+            centres = _encode(name, coordinate.values, time_origins)
+            lower, upper = _midpoint_bounds(name, centres)
+        if name == support.latitude:
+            lower, upper = np.clip(lower, -90.0, 90.0), np.clip(upper, -90.0, 90.0)
+        for side, values in (("lower", lower), ("upper", upper)):
+            arrays.append(
+                xr.DataArray(
+                    values,
+                    dims=coordinate.dims,
+                    coords=coordinate.coords,
+                    name=f"{name}_{side}_bound",
+                )
+            )
+    return arrays
+
+
+def _stored_bounds(
+    name: str,
+    coordinate: xr.DataArray,
+    stored: xr.DataArray,
+    time_origins: dict[str, np.datetime64],
+) -> tuple[np.ndarray, np.ndarray]:
+    r"""The lower and upper cell bounds that a CF ``bounds`` variable holds."""
+    (dim,) = coordinate.dims
+    vertex_dims = [other for other in stored.dims if other != dim]
+    if (
+        dim not in stored.dims
+        or len(vertex_dims) != 1
+        or stored.sizes[vertex_dims[0]] != 2
+    ):
+        raise ValueError(
+            f"the bounds variable {stored.name!r} of {name!r} must have the dim "
+            f"{dim!r} and one more dim of size 2, but it has {dict(stored.sizes)}"
+        )
+    edges = stored.transpose(dim, vertex_dims[0]).values
+    edges = _encode(name, edges.ravel(), time_origins).reshape(-1, 2)
+    return edges.min(axis=1), edges.max(axis=1)
+
+
+def _midpoint_bounds(name: str, centres: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    r"""Cell bounds at the midpoints between adjacent ``centres``.
+
+    The two end cells are as wide as the spacing to their one neighbour.
+    """
+    steps = np.diff(centres)
+    if centres.size < 2 or not (np.all(steps > 0.0) or np.all(steps < 0.0)):
+        raise ValueError(
+            f"cannot find the cell bounds of {name!r}: it needs two or more "
+            "finite values in increasing or decreasing order, or a CF 'bounds' "
+            "attribute that names a variable of the data"
+        )
+    edges = np.concatenate(
+        [
+            [centres[0] - steps[0] / 2.0],
+            centres[:-1] + steps / 2.0,
+            [centres[-1] + steps[-1] / 2.0],
+        ]
+    )
+    return np.minimum(edges[:-1], edges[1:]), np.maximum(edges[:-1], edges[1:])
+
+
+def _bound_matrix(
+    bound_arrays: list[xr.DataArray], grid: xr.DataArray, dims: tuple[str, ...]
+) -> np.ndarray:
+    r"""Broadcast the cell bounds onto ``grid``: one row for each cell."""
+    return np.stack([_column(array, grid, dims) for array in bound_arrays], axis=1)
 
 
 def _require(columns: Columns, names: tp.Sequence[str], transform: str) -> None:
@@ -882,6 +1181,7 @@ def _as_float(values: np.ndarray, description: str) -> np.ndarray:
 
 
 __all__ = [
+    "CellAverage",
     "Cyclic",
     "GridSpec",
     "InputTransform",

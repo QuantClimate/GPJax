@@ -11,6 +11,8 @@
    RFF
    AbstractKernel
    ArcCosine
+   Averaged
+   AveragedKernelComputation
    BasisFunctionComputation
    Constant
    ConstantDiagonalKernelComputation

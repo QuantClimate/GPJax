@@ -175,6 +175,7 @@ examples/oilmm
 :maxdepth: 1
 
 examples/barycentres
+examples/downscaling_area_averages
 examples/graph_kernels
 examples/heteroscedastic_inference
 examples/infilling_surface_temperature

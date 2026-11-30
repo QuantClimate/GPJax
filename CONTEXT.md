@@ -117,3 +117,16 @@ origin of each datetime input. It lives next to the model, never inside it:
 `inputs_for` builds prediction inputs on a new grid, and `to_xarray` maps a
 predictive distribution back onto the labelled grid. The **Dataset** itself
 carries no grid metadata.
+
+**support** — the points that one observation reads, with one weight for each
+point: y = Σ_q w_q f(x_q) + ε. A point observation has a support of one point
+with weight 1. For an average over a region (a grid cell, a satellite
+footprint, an interval of time), the points are quadrature points in the
+region and the weights sum to 1. A **Dataset** holds one support in each row
+of `X`: the Q points, then the Q weights (`gpjax.supports.pack_supports`). A
+row of D columns is a point. Only `kernels.Averaged` and
+`mean_functions.Averaged` read supports, as the covariance and the mean of the
+weighted sum; the **Dataset**, the **JointModel** and the **Posterior** are
+unchanged. Thus a model that is conditioned on supports predicts the latent
+function at points. `gpjax.xarray.CellAverage` builds the supports of grid
+cells.

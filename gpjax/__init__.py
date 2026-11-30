@@ -26,6 +26,7 @@ from gpjax import (
     parameters,
     plotting,
     state_space,
+    supports,
     typing as typing,
     variational_families,
 )
@@ -83,6 +84,7 @@ __all__ = [
     "plotting",
     "state_space",
     "summarise",
+    "supports",
     "typing",
     "variational_families",
 ]

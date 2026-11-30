@@ -29,6 +29,7 @@ from paramax import AbstractUnwrappable
 
 from gpjax.parameters import val
 from gpjax.summary import _SummaryMixin
+from gpjax.supports import unpack_supports
 from gpjax.typing import (
     Array,
     ScalarFloat,
@@ -164,6 +165,83 @@ class Zero(Constant):
         super().__init__(constant=paramax.non_trainable(jnp.array(0.0)))
 
 
+class Averaged(AbstractMeanFunction):
+    r"""The mean of a weighted sum of a Gaussian process over a support.
+
+    A support $A$ is a set of $Q$ points $x_q$ with weights $w_q$ (see
+    :mod:`gpjax.supports`). If the latent function $f$ has the mean function
+    $m$, then the weighted sum $g(A) = \sum_q w_q f(x_q)$ has the mean
+
+    $$
+    \bar{m}(A) = \sum_{q=1}^{Q} w_q \, m(x_q).
+    $$
+
+    Use it together with :class:`gpjax.kernels.Averaged`, when the mean
+    function depends on the input or the weights of a support do not sum to
+    one. A :class:`Constant` mean of an average is that constant, with or
+    without this class.
+
+    Each row of the input is a support, as
+    :func:`~gpjax.supports.pack_supports` gives, or a point of ``n_dims``
+    columns, for which $\bar{m} = m$.
+
+    Example:
+        >>> import jax.numpy as jnp
+        >>> import gpjax as gpx
+        >>> from gpjax.supports import pack_supports
+        >>> x = pack_supports(jnp.linspace(0.0, 1.0, 12).reshape(4, 3, 1))
+        >>> mean_function = gpx.mean_functions.Averaged(
+        ...     gpx.mean_functions.Constant(2.0), n_dims=1
+        ... )
+        >>> mean_function(x).shape
+        (4, 1)
+    """
+
+    base_mean_function: AbstractMeanFunction
+    n_dims: int = eqx.field(static=True)
+
+    def __init__(self, base_mean_function: AbstractMeanFunction, n_dims: int):
+        r"""Initialise the averaged mean function.
+
+        Args:
+            base_mean_function: the mean function $m$ of the latent function,
+                which acts on points of ``n_dims`` values.
+            n_dims: the number of values of one point, $D$. It tells the mean
+                function how many points a row holds.
+
+        Raises:
+            TypeError: If ``base_mean_function`` is not a mean function.
+            ValueError: If ``n_dims`` is not a positive integer.
+        """
+        if not isinstance(base_mean_function, AbstractMeanFunction):
+            raise TypeError(
+                "base_mean_function must be a mean function, not "
+                f"{type(base_mean_function).__name__}"
+            )
+        if not isinstance(n_dims, int) or n_dims < 1:
+            raise ValueError(f"n_dims must be a positive integer, not {n_dims!r}")
+        self.base_mean_function = base_mean_function
+        self.n_dims = n_dims
+
+    def __call__(self, x: Float[Array, "N W"]) -> Float[Array, "N O"]:
+        r"""Evaluate the mean of the weighted sum over each support.
+
+        Args:
+            x: Rows that are supports, or points of ``n_dims`` columns.
+
+        Returns:
+            The weighted sum of the base mean function over each support.
+        """
+        points, weights = unpack_supports(x, self.n_dims)
+        num_supports, num_points, _ = points.shape
+        values = self.base_mean_function(
+            points.reshape(num_supports * num_points, self.n_dims)
+        )
+        return jnp.einsum(
+            "nq,nqo->no", weights, values.reshape(num_supports, num_points, -1)
+        )
+
+
 class CombinationMeanFunction(AbstractMeanFunction):
     r"""A base class for products or sums of AbstractMeanFunctions."""
 
@@ -221,6 +299,7 @@ class ProductMeanFunction(CombinationMeanFunction):
 
 __all__ = [
     "AbstractMeanFunction",
+    "Averaged",
     "CombinationMeanFunction",
     "Constant",
     "ProductMeanFunction",

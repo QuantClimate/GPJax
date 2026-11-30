@@ -26,6 +26,7 @@ from gpjax.kernels import RBF
 from gpjax.likelihoods import Gaussian
 from gpjax.mean_functions import (
     AbstractMeanFunction,
+    Averaged,
     CombinationMeanFunction,
     Constant,
     Zero,
@@ -35,6 +36,7 @@ from gpjax.parameters import (
     Real,
     val,
 )
+from gpjax.supports import pack_supports
 import jax
 import jax.numpy as jnp
 import jax.random as jr
@@ -366,3 +368,49 @@ def test_constant_dtype_preservation_real():
     mean_fn = Constant(constant)
     mean = mean_fn(x)
     assert mean.dtype == jnp.float64
+
+
+class _SumOfInputs(AbstractMeanFunction):
+    """A mean function that depends on the input: the sum of its values."""
+
+    def __call__(self, x: Num[Array, "N D"]) -> Float[Array, "N 1"]:
+        return x.sum(axis=1, keepdims=True)
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+def test_averaged_is_the_weighted_sum_of_the_mean_over_each_support(dtype):
+    # The sums of the values of each point are [1, 5, 9] and [13, 17, 21].
+    points = jnp.arange(12, dtype=dtype).reshape(2, 3, 2)
+    weights = jnp.array([[0.2, 0.3, 0.5], [1.0, 0.0, 0.0]], dtype=dtype)
+    mean_function = Averaged(_SumOfInputs(), n_dims=2)
+
+    mean = mean_function(pack_supports(points, weights))
+
+    assert mean.dtype == dtype
+    assert jnp.allclose(mean, jnp.array([[6.2], [13.0]]))
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+def test_averaged_of_points_is_the_base_mean_function(dtype):
+    x = jnp.arange(6, dtype=dtype).reshape(3, 2)
+
+    mean = Averaged(_SumOfInputs(), n_dims=2)(x)
+
+    assert mean.dtype == dtype
+    assert jnp.array_equal(mean, _SumOfInputs()(x))
+
+
+def test_averaged_scales_a_constant_by_the_sum_of_the_weights():
+    points = jnp.zeros((2, 3, 1))
+    weights = jnp.array([[0.2, 0.3, 0.5], [1.0, 0.5, 0.5]])
+    mean_function = Averaged(Constant(3.0), n_dims=1)
+
+    mean = mean_function(pack_supports(points, weights))
+
+    assert jnp.allclose(mean, jnp.array([[3.0], [6.0]]))
+
+
+@pytest.mark.parametrize("n_dims", [0, -1])
+def test_averaged_needs_a_positive_n_dims(n_dims):
+    with pytest.raises(ValueError, match="n_dims must be a positive integer"):
+        Averaged(Constant(), n_dims=n_dims)

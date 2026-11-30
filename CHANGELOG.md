@@ -8,6 +8,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Observations that are averages over a region.** A gridded value is often
+  the mean of a field over a grid cell, not the value at the centre of the
+  cell. A model can now be conditioned on such averages and predict the field
+  at points.
+  - `gpjax.kernels.Averaged(base_kernel, n_dims=D)` is the kernel of a weighted
+    sum of the process over a *support*: the points that one observation reads,
+    and their weights. `gpjax.mean_functions.Averaged` is the matching mean
+    function. A row of `D` columns is still a point, so
+    `posterior(test_points)` needs no change.
+  - `gpjax.supports` holds one support in each row of `X`: `pack_supports`,
+    `unpack_supports` and `pad_supports`. `pad_supports` lets one `Dataset`
+    hold points and averages together, for example stations and grid cells.
+  - `gpjax.xarray.CellAverage` builds the supports of grid cells.
+    `from_xarray(..., support=CellAverage(["lat", "lon"], latitude="lat"))`
+    reads the cell bounds from a CF `bounds` variable, or from the midpoints of
+    the coordinate, and puts Gauss-Legendre points in each cell.
+    `GridSpec.predict` and `GridSpec.inputs_for` give the field at points by
+    default, and the average over each cell of a grid with `cell_average=True`.
+  - A new example, *Downscaling Area Averages*, recovers a 2.5° temperature
+    field from its 10° cell means.
+
 ### Changed
 
 - **GPJax builds with `uv_build`.** `pyproject.toml` holds the version, and

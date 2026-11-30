@@ -33,3 +33,19 @@ same fitted transforms to every new grid.
    Cyclic
    InputTransform
 ```
+
+## Cell averages
+
+A gridded value is often the average of a field over its grid cell. Pass a
+{class}`~gpjax.xarray.CellAverage` to {func}`~gpjax.xarray.from_xarray` to give
+each cell a support, for a model built with {class}`gpjax.kernels.Averaged`.
+
+```{eval-rst}
+.. currentmodule:: gpjax.xarray
+
+.. autosummary::
+   :toctree: generated/
+   :nosignatures:
+
+   CellAverage
+```
