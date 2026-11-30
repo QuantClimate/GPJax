@@ -22,7 +22,7 @@ skgp's own context: `GLOSSARY.md` and `docs/adr/` in `skgp/`. GPJax's ADRs are i
 
 ## Docs site
 
-`docs/` is a Sphinx site, built the same way as GPJax's and Impulso's: `uv run --package skgp --group docs sphinx-build -W --keep-going -b html docs docs/_build/html`. The Python code of the landing page and of the saving page runs in the test suite (`tests/test_readme.py`). The `skgp docs` workflow (`.github/workflows/skgp-docs.yml` at the repository root) builds the site on pull requests and deploys it to https://skgp.quantclimate.com from main.
+`docs/` is a Sphinx site, built the same way as GPJax's and Impulso's: `uv run --package skgp --group docs sphinx-build -W --keep-going -b html docs docs/_build/html`. The Python code of the landing page and of the saving page runs in the test suite (`tests/test_readme.py`). The `skgp docs` workflow (`.github/workflows/skgp-docs.yml` at the repository root) builds the site on pull requests and deploys it to https://skgp.quantclimate.com from main. On a pull request from a branch of this repository, it also uploads the build to Cloudflare as an undeployed version, served at the Version URL `https://pr-<number>-skgp-docs.<subdomain>.workers.dev`; the pull request's "View deployment" link opens it.
 
 ## CI
 
