@@ -194,7 +194,7 @@ def test_timedelta_input_is_rejected():
     step = np.array([6, 12], dtype="timedelta64[h]").astype("timedelta64[ns]")
     dataset = xr.Dataset({"t2m": (("step",), [1.0, 2.0])}, coords={"step": step})
 
-    with pytest.raises(TypeError, match="'step'.*timedelta64"):
+    with pytest.raises(TypeError, match=r"'step'.*timedelta64"):
         from_xarray(dataset, target="t2m", inputs=["step"])
 
 

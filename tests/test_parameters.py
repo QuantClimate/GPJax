@@ -43,9 +43,8 @@ def test_positive_parameters_reject_a_value_not_above_zero(name, value, dtype):
 
 
 def test_positive_real_skips_the_check_for_a_tracer():
-    import jax
-
     from gpjax.parameters import PositiveReal
+    import jax
 
     assert jax.jit(lambda v: PositiveReal(v).unwrap())(jnp.asarray(2.0)) == 2.0
 

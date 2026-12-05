@@ -150,7 +150,12 @@ class _ApproximateOnAllRows(FitKind[Any]):
             report, "approximate marginal likelihood", iterations
         )
         return self.fit_function(
-            prior, x, y, max_iterations=iterations, on_iteration=on_iteration, **inducing
+            prior,
+            x,
+            y,
+            max_iterations=iterations,
+            on_iteration=on_iteration,
+            **inducing,
         )
 
 

@@ -2,6 +2,7 @@ import math
 
 import equinox as eqx
 import jax
+import jax.core
 from jax.nn import softplus
 import jax.numpy as jnp
 import jax.random as jr
