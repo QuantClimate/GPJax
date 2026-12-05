@@ -1,5 +1,6 @@
 """Compute Random Fourier Feature (RFF) kernel approximations."""
 
+import equinox as eqx
 import jax.random as jr
 from jaxtyping import Float
 
@@ -28,9 +29,8 @@ class RFF(AbstractKernel):
     - 'On the Error of Random Fourier Features' by Sutherland and Schneider (2015).
     """
 
-    compute_engine: BasisFunctionComputation
     base_kernel: StationaryKernel
-    num_basis_fns: int
+    num_basis_fns: int = eqx.field(static=True)
     frequencies: Float[Array, "M D"] | None
 
     def __init__(

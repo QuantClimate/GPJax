@@ -63,7 +63,8 @@ class Polynomial(AbstractKernel):
         Args:
             active_dims: The indices of the input dimensions that the kernel operates on.
             degree: The degree of the polynomial.
-            shift: The shift parameter of the kernel.
+            shift: The shift parameter of the kernel. For a shift of 0, give
+                ``paramax.non_trainable(jnp.array(0.0))``.
             variance: The variance of the kernel.
             n_dims: The number of input dimensions.
             compute_engine: The computation engine that the kernel uses to compute the
@@ -71,7 +72,10 @@ class Polynomial(AbstractKernel):
         """
         self.degree = degree
 
-        self.shift = shift
+        if isinstance(shift, AbstractUnwrappable):
+            self.shift = shift
+        else:
+            self.shift = NonNegativeReal(shift)
 
         if isinstance(variance, AbstractUnwrappable):
             self.variance = variance
