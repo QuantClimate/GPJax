@@ -670,6 +670,28 @@ def test_sample_approx_still_draws_for_a_single_output_posterior():
     assert bool(jnp.all(jnp.isfinite(draws)))
 
 
+def test_sample_approx_matches_the_exact_predictive_with_one_noise_value_per_row():
+    prior = gpx.gps.Prior(
+        mean_function=gpx.mean_functions.Constant(jnp.array(0.4)),
+        kernel=gpx.kernels.RBF(lengthscale=jnp.array([0.3]), variance=jnp.array(1.3)),
+    )
+    obs_stddev = jnp.where(jnp.arange(_NUM_TRAIN) < _NUM_TRAIN // 2, 0.05, 1.0)
+    model = prior * gpx.likelihoods.Gaussian(obs_stddev=obs_stddev)
+    posterior = model.condition(_regression_data())
+    grid = _test_inputs()
+
+    draws = posterior.sample_approx(6000, jr.key(0), num_features=500)(grid)
+
+    exact = posterior(grid)
+    assert draws.shape == (_NUM_TEST, 6000)
+    np.testing.assert_allclose(
+        np.asarray(jnp.mean(draws, axis=-1)), np.asarray(exact.mean), atol=0.06
+    )
+    np.testing.assert_allclose(
+        np.asarray(jnp.var(draws, axis=-1)), np.asarray(exact.variance), atol=0.02
+    )
+
+
 # ---------------------------------------------------------------------------
 # 3b. sample_approx on SparsePosterior (decoupled / Matheron sampling, #673)
 # ---------------------------------------------------------------------------

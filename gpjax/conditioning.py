@@ -356,8 +356,8 @@ class ExactPosterior(Posterior):
         fourier_weights = jr.normal(weight_key, [num_samples, 2 * num_features])
 
         x = self.train_data.X
-        obs_var = val(self.likelihood.obs_stddev) ** 2
-        observation_noise = jnp.sqrt(obs_var) * jr.normal(
+        noise_stddev = jnp.sqrt(self.likelihood.noise_vector(self.train_data.n))
+        observation_noise = noise_stddev[:, None] * jr.normal(
             noise_key, [self.train_data.n, num_samples]
         )
         prior_features = fourier_feature_fn(x)
