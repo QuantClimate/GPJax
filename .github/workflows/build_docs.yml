@@ -47,7 +47,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "latest"
           enable-cache: true
@@ -154,7 +154,9 @@ jobs:
           node-version: 24
 
       # Cloudflare serves the docs as the static assets of the `gpjax-docs`
-      # Worker (docs/wrangler.jsonc). The token lives only in this job.
+      # Worker (docs/wrangler.jsonc). In this workflow the token is only in
+      # this job. The `preview-docs` job of test_docs.yml uses it too, to
+      # upload undeployed versions for pull requests.
       - name: Deploy to Cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
