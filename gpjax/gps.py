@@ -223,6 +223,9 @@ class Prior(_SummaryMixin, eqx.Module, tp.Generic[M, K]):
                 representation of the Gaussian process.
         """
         mean_at_test = self.mean_function(test_inputs)
+        num_outputs = getattr(self.kernel, "num_outputs", 1)
+        if num_outputs > 1:
+            mean_at_test = jnp.tile(mean_at_test, (num_outputs, 1))
         if covariance == "dense":
             gram_dense = add_jitter(
                 self.kernel.gram(test_inputs).as_matrix(), self.jitter

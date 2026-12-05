@@ -799,15 +799,19 @@ class _HeteroscedasticFamily(FittedGP):
     training data. GPJax conditions each process on its own fitted distribution, and not
     the two together.
 
-    GPJax's family holds three copies of the model: at `model`, in the curve's distribution
-    at `signal_variational.model`, and the noise process alone in the noise process's
-    distribution at `noise_variational.model`. A fit trains the curve's prior only in the
-    second and the noise process's prior only in the third, and leaves the first, which
-    `learned` reads and `docs/advanced.md` points users at, where it started. So the family
-    is kept with the fitted model in every place it holds one, whichever fit made it."""
+    GPJax 1.1.0's family holds three copies of the model: at `model`, in the curve's
+    distribution at `signal_variational.model`, and the noise process alone in the noise
+    process's distribution at `noise_variational.model`. A fit trains the curve's prior only
+    in the second and the noise process's prior only in the third, and leaves the first,
+    which `learned` reads and `docs/advanced.md` points users at, where it started. So the
+    family is kept with the fitted model in every place it holds one, whichever fit made it.
+    Later GPJax versions make `model` from the two distributions and hold no copy of it, so
+    there is nothing to keep."""
 
     def __post_init__(self) -> None:
         family = self.gpjax_model
+        if isinstance(getattr(type(family), "model", None), property):
+            return
         with jax.enable_x64(True):
             fitted_model = eqx.tree_at(
                 lambda m: (m.prior, m.noise_model),
@@ -1117,14 +1121,17 @@ def _starting_heteroscedastic_family(
     )
     starting_inputs = jnp.asarray(inducing_inputs, dtype=jnp.float64)
     whitened = gpx.variational_families.WhitenedVariationalGaussian
+    family = gpx.variational_families.HeteroscedasticVariationalFamily(
+        model, inducing_inputs=starting_inputs
+    )
     family = eqx.tree_at(
         lambda f: (f.signal_variational, f.noise_variational),
-        gpx.variational_families.HeteroscedasticVariationalFamily(
-            model, inducing_inputs=starting_inputs
-        ),
+        family,
         # GPJax starts each distribution where its prior is when given none.
         (
-            whitened(model=model, inducing_inputs=starting_inputs),  # ty: ignore[missing-argument]
+            whitened(
+                model=family.signal_variational.model, inducing_inputs=starting_inputs
+            ),  # ty: ignore[missing-argument]
             whitened(model=model.noise_model, inducing_inputs=starting_inputs),  # ty: ignore[missing-argument]
         ),
     )

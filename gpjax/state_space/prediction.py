@@ -124,12 +124,14 @@ def _dense_test_covariance(segments, state_covs_at_test, observation_matrix):
     without ever inverting a gain product, which would be ill-conditioned for
     widely separated points since gains shrink towards zero with lag — then
     projects through the observation matrix. For each test point ``b``, a
-    backward scan over the segments before it accumulates
-    :math:`\mathrm{Cov}(x_a, x_b)` for every ``a < b`` in one pass, mirroring
+    backward scan over the segments before it accumulates the vector
+    :math:`\mathrm{Cov}(x_a, x_b) H^\top` for every ``a < b`` in one pass,
+    with :math:`\mathrm{Cov}(x_a, x_b) H^\top = \text{segments}[a]\,
+    (\mathrm{Cov}(x_{a+1}, x_b) H^\top)`, mirroring
     the RTS backward recursion itself but over the (typically far smaller)
     test-point chain rather than the full merged grid. Cost is
-    :math:`O(M^2 d^3)`, independent of the training set size and no larger
-    than the :math:`O(M^2)` already required to store the dense output.
+    :math:`O(M^2 d^2)` time and :math:`O(M^2 d)` memory, independent of the
+    training set size.
 
     Args:
         segments (Float[Array, "num_test-1 state_dim state_dim"]): Consecutive-pair
@@ -161,13 +163,13 @@ def _dense_test_covariance(segments, state_covs_at_test, observation_matrix):
             return new_carry, new_carry
 
         a_rev_range = jnp.arange(num_test - 2, -1, -1)
-        _, outputs = jax.lax.scan(body, state_covs_at_test[b], a_rev_range)
-        column = jnp.zeros((num_test, state_dim, state_dim))
+        _, outputs = jax.lax.scan(body, state_covs_at_test[b] @ H_row, a_rev_range)
+        column = jnp.zeros((num_test, state_dim))
         return column.at[a_rev_range].set(outputs)
 
-    # columns[b, a] = Cov(x_a, x_b) for a < b; entries with a >= b are unused.
+    # columns[b, a] = Cov(x_a, x_b) H^T for a < b; entries with a >= b are unused.
     columns = jax.vmap(column_for)(jnp.arange(num_test))
-    obs_cross = jnp.einsum("i,baij,j->ba", H_row, columns, H_row)
+    obs_cross = jnp.einsum("i,bai->ba", H_row, columns)
 
     lower_valid = jnp.tril(obs_cross, k=-1)
     off_diagonal = lower_valid + lower_valid.T
@@ -362,14 +364,12 @@ def predict_filtered(posterior, train_data, test_inputs, *, observation_mask=Non
     ) = _merge_grids(train_times, test_times, centred_targets, observation_mask)
     sorted_time_steps = jnp.concatenate([jnp.zeros(1), jnp.diff(sorted_times)])
 
-    (means_updated, Ls_updated, _means_predicted, _Ls_predicted), _ = (
-        _sqrt_filter_forward(
-            sde,
-            sorted_targets,
-            sorted_time_steps,
-            sorted_is_observed,
-            sigma_eff,
-        )
+    (means_updated, Ls_updated, _means_predicted), _ = _sqrt_filter_forward(
+        sde,
+        sorted_targets,
+        sorted_time_steps,
+        sorted_is_observed,
+        sigma_eff,
     )
 
     inv_perm = jnp.argsort(merge_perm)

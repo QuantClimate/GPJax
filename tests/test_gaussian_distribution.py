@@ -82,6 +82,24 @@ def test_sample_matches_affine_normal_for_all_sample_axes(sample_shape, dtype):
         np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-6)
 
 
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+def test_distribution_keeps_mean_and_variance_through_jit_and_vmap(dtype):
+    def make(mean, variance):
+        return GaussianDistribution(mean, lx.MatrixLinearOperator(jnp.diag(variance)))
+
+    mean = jnp.array([0.5, -1.0], dtype=dtype)
+    variance = jnp.array([2.0, 3.0], dtype=dtype)
+
+    jitted = jax.jit(make)(mean, variance)
+    assert jnp.array_equal(jitted.mean, mean)
+    assert jnp.array_equal(jitted.variance, variance)
+
+    means, variances = jnp.stack([mean, 2 * mean]), jnp.stack([variance, 2 * variance])
+    batched = jax.vmap(make)(means, variances)
+    assert jnp.array_equal(jax.vmap(lambda d: d.mean)(batched), means)
+    assert jnp.array_equal(jax.vmap(lambda d: d.variance)(batched), variances)
+
+
 def test_log_prob_standard_normal():
     mu = jnp.zeros(2)
     cov = lx.MatrixLinearOperator(jnp.eye(2))
