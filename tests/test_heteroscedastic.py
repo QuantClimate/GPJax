@@ -111,12 +111,10 @@ def test_likelihood_callable_compatibility(noise_prior):
     lik_exp = HeteroscedasticGaussian(noise_transform=jnp.exp)
     assert isinstance(lik_exp.noise_transform, LogNormalTransform)
 
-    # Test that passing a custom callable uses SoftplusTransform (default fallback logic)
-    def custom_transform(x):
-        return jnp.square(x)
-
-    lik_custom = HeteroscedasticGaussian(noise_transform=custom_transform)
-    assert isinstance(lik_custom.noise_transform, SoftplusTransform)
+    # A different callable has no moments, so the likelihood must not replace it.
+    for custom_transform in (jnp.square, lambda g: jnp.exp(g)):
+        with pytest.raises(TypeError, match="subclass AbstractNoiseTransform"):
+            HeteroscedasticGaussian(noise_transform=custom_transform)
 
 
 def test_heteroscedastic_gaussian_validation(noise_prior, dataset):

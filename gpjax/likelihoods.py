@@ -285,13 +285,13 @@ class AbstractHeteroscedasticLikelihood(AbstractLikelihood):
             self.noise_transform = noise_transform
         else:
             transform_name = getattr(noise_transform, "__name__", "")
-            if noise_transform is jnp.exp or transform_name == "exp":
-                self.noise_transform = LogNormalTransform()
-            else:
-                # Default to SoftplusTransform for softplus or unknown callables (legacy behavior used quadrature)
-                # Note: If an unknown callable is passed, we technically use SoftplusTransform which applies softplus.
-                # Users should implement AbstractNoiseTransform for custom transforms.
-                self.noise_transform = SoftplusTransform()
+            if noise_transform is not jnp.exp and transform_name != "exp":
+                raise TypeError(
+                    "noise_transform must be an AbstractNoiseTransform or jnp.exp, "
+                    f"not {noise_transform!r}. For a different transform, subclass "
+                    "AbstractNoiseTransform and implement __call__ and moments."
+                )
+            self.noise_transform = LogNormalTransform()
 
         super().__init__(integrator=integrator)
 
