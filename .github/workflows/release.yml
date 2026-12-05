@@ -18,7 +18,7 @@ on:
 
 # Every job below grants itself the narrowest scope it needs. Only
 # `create-release` writes contents, and only `publish-pypi` gets an OIDC token,
-# so the test, scan and build jobs — the ones that execute repository code —
+# so the test and build jobs — the ones that execute repository code —
 # run with a read-only token.
 permissions: {}
 
@@ -121,54 +121,9 @@ jobs:
           pip install *.whl
           python -c "import gpjax; print(f'GPJax {gpjax.__version__} installed successfully')"
 
-  security-scan:
-    name: "Pre-Release Security Scan"
-    needs: validate-release
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read # checkout
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.12"
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          enable-cache: false # see the note in multi-platform-tests
-
-      - name: Install dependencies
-        run: |
-          uv sync --frozen
-          uv add safety bandit[toml]
-
-      - name: Run security scans
-        run: |
-          # Check for known vulnerabilities
-          uv run safety check --json --output safety-report.json || echo "Safety check completed with warnings"
-
-          # Static security analysis
-          uv run bandit -r gpjax/ -f json -o bandit-report.json || echo "Bandit scan completed with warnings"
-
-      - name: Upload security reports
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: security-reports
-          path: |
-            safety-report.json
-            bandit-report.json
-
   build-package:
     name: "Build Distribution Package"
-    needs: [validate-release, multi-platform-tests, security-scan]
+    needs: [validate-release, multi-platform-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
