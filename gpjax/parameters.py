@@ -5,6 +5,7 @@ import jax
 from jax.nn import softplus
 import jax.numpy as jnp
 import jax.random as jr
+import numpy as np
 from numpyro.distributions import biject_to, constraints
 from numpyro.distributions.transforms import SoftplusLowerCholeskyTransform
 import paramax
@@ -88,35 +89,40 @@ class PositiveReal(AbstractUnwrappable):
 
     Stored unconstrained via the inverse of the softplus transform;
     ``unwrap()`` applies softplus to recover the constrained value.
+
+    Raises:
+        ValueError: If a concrete value is not above 0. The inverse softplus
+            of 0 is -inf, where the gradient is 0, so the parameter cannot
+            train; a negative value gives NaN. To hold a fixed zero, use
+            ``paramax.non_trainable(jnp.asarray(0.0))``.
     """
 
     _constraint = constraints.softplus_positive
     _unconstrained: jax.Array
 
     def __init__(self, value):
-        transform = biject_to(self._constraint)
-        self._unconstrained = transform.inv(jnp.asarray(value))
+        value = jnp.asarray(value)
+        # A tracer cannot be checked; NumPy keeps the check out of a jit trace.
+        concrete = None if isinstance(value, jax.core.Tracer) else np.asarray(value)
+        if concrete is not None and not np.all(concrete > 0):
+            raise ValueError(
+                f"{type(self).__name__} needs every value above 0; its smallest "
+                f"value is {concrete.min()}. Start the parameter above 0, or "
+                "freeze a zero with `paramax.non_trainable(jnp.asarray(0.0))`."
+            )
+        self._unconstrained = biject_to(self._constraint).inv(value)
 
     def unwrap(self):
         return biject_to(self._constraint)(self._unconstrained)
 
 
-class NonNegativeReal(AbstractUnwrappable):
-    """Non-negative parameter (semantically allows zero, e.g. jitter, noise floor).
+class NonNegativeReal(PositiveReal):
+    """Parameter for a quantity that can be 0, such as a variance or a noise.
 
-    Uses the same softplus bijection as PositiveReal. The distinction is
-    semantic: NonNegativeReal signals that zero is a meaningful boundary.
+    It is the same as ``PositiveReal``: softplus cannot hold a trainable zero,
+    so the start value must be above 0. To hold a fixed zero, use
+    ``paramax.non_trainable(jnp.asarray(0.0))``.
     """
-
-    _constraint = constraints.softplus_positive
-    _unconstrained: jax.Array
-
-    def __init__(self, value):
-        transform = biject_to(self._constraint)
-        self._unconstrained = transform.inv(jnp.asarray(value))
-
-    def unwrap(self):
-        return biject_to(self._constraint)(self._unconstrained)
 
 
 class Real(AbstractUnwrappable):

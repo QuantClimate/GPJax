@@ -94,8 +94,8 @@ class OrthogonalMixingMatrix(eqx.Module):
         # Noise parameters
         # obs_noise_variance is strictly positive (sigma^2 > 0)
         self.obs_noise_variance = PositiveReal(jnp.array(1.0))
-        # latent_noise_variance (D) can be zero -- use NonNegativeReal
-        self.latent_noise_variance = NonNegativeReal(jnp.zeros(num_latent_gps))
+        # Softplus cannot train D from 0; 1e-2 is 1% of the start sigma^2.
+        self.latent_noise_variance = NonNegativeReal(jnp.full(num_latent_gps, 1e-2))
 
     @property
     def U(self) -> Float[Array, "P M"]:

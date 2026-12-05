@@ -653,7 +653,8 @@ class TestOILMMMLL:
         """For tiny problem, verify against brute-force MOGP MLL."""
         import gpjax as gpx
         from gpjax.models.oilmm import OILMMModel, oilmm_mll
-        from gpjax.parameters import NonNegativeReal, PositiveReal
+        from gpjax.parameters import PositiveReal
+        import paramax
 
         key = jax.random.PRNGKey(789)
         n, p, m = 5, 3, 2
@@ -674,7 +675,7 @@ class TestOILMMMLL:
         model = eqx.tree_at(
             lambda mod: mod.mixing_matrix.latent_noise_variance,
             model,
-            NonNegativeReal(jnp.zeros(m)),
+            paramax.non_trainable(jnp.zeros(m)),
         )
         model = eqx.tree_at(
             lambda mod: mod.mixing_matrix.S,

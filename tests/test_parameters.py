@@ -31,6 +31,25 @@ def test_non_negative_real_unwraps():
     assert jnp.allclose(val, jnp.array(0.5), atol=1e-5)
 
 
+@pytest.mark.parametrize("name", ["PositiveReal", "NonNegativeReal"])
+@pytest.mark.parametrize("value", [0.0, -1.0, float("nan"), [1.0, 0.0]])
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+def test_positive_parameters_reject_a_value_not_above_zero(name, value, dtype):
+    """Softplus stores 0 as -inf, where the gradient is 0, so it cannot train."""
+    from gpjax import parameters
+
+    with pytest.raises(ValueError, match="above 0"):
+        getattr(parameters, name)(jnp.asarray(value, dtype=dtype))
+
+
+def test_positive_real_skips_the_check_for_a_tracer():
+    import jax
+
+    from gpjax.parameters import PositiveReal
+
+    assert jax.jit(lambda v: PositiveReal(v).unwrap())(jnp.asarray(2.0)) == 2.0
+
+
 def test_real_unwraps_to_identity():
     from gpjax.parameters import Real
 
