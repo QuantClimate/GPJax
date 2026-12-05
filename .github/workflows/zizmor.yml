@@ -68,7 +68,7 @@ jobs:
 
       - name: Upload the SARIF report
         if: always()
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         # Pull requests from forks get a read-only GITHUB_TOKEN, so the upload
         # is rejected there. That must not fail the audit — the findings still
         # appear in the step log below, and the gate step still blocks the PR.
