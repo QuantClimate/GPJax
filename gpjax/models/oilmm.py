@@ -50,7 +50,7 @@ class OrthogonalMixingMatrix(eqx.Module):
     Attributes:
         num_outputs: Number of output dimensions (p)
         num_latent_gps: Number of latent GP functions (m)
-        U_latent: Unconstrained matrix for SVD orthogonalization
+        U_latent: Unconstrained matrix for QR orthogonalization
         S: Positive diagonal scaling
         obs_noise_variance: Homogeneous observation noise (sigma^2)
         latent_noise_variance: Per-latent heterogeneous noise (D), non-negative
@@ -99,13 +99,14 @@ class OrthogonalMixingMatrix(eqx.Module):
 
     @property
     def U(self) -> Float[Array, "P M"]:
-        """Orthonormal columns via SVD.
+        """Orthonormal columns via QR.
 
-        Uses SVD to project U_latent onto the Stiefel manifold (orthonormal columns).
-        This ensures U^T U = I_m exactly.
+        U is the Q factor of the QR decomposition of U_latent, so
+        U^T U = I_m exactly. The gradient of QR stays correct when singular
+        values are equal, for example at the orthonormal start that
+        ``create_oilmm_from_data`` gives; the gradient of the SVD does not.
         """
-        U_svd, _, Vt_svd = jnp.linalg.svd(val(self.U_latent), full_matrices=False)
-        return U_svd @ Vt_svd
+        return jnp.linalg.qr(val(self.U_latent))[0]
 
     @property
     def sqrt_S(self) -> Float[Array, " M"]:
