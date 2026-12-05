@@ -133,20 +133,24 @@ class AbstractVariationalFamily(_SummaryMixin, eqx.Module, tp.Generic[L]):
         """
         return self.predict(*args, **kwargs)
 
-    @abc.abstractmethod
-    def predict(self, *args: tp.Any, **kwargs: tp.Any) -> GaussianDistribution:
-        r"""Predict the GP's output given the input.
+    def predict(
+        self,
+        test_inputs: Int[Array, "N D"] | Float[Array, "N D"],
+        train_data: Dataset | None = None,
+    ) -> GaussianDistribution:
+        r"""Compute the predictive distribution of the GP at the test inputs.
+
+        Sugar for ``self.condition(train_data)(test_inputs)``.
 
         Args:
-            *args (Any): Arguments of the variational family's ``predict``
-                method.
-            **kwargs (Any): Keyword arguments of the variational family's
-                ``predict`` method.
+            test_inputs (Float[Array, "N D"]): The test inputs at which we wish to
+                make a prediction.
+            train_data (Dataset | None): Passed to :meth:`condition`.
 
         Returns:
-            GaussianDistribution: The output of the variational family's ``predict`` method.
+            GaussianDistribution: The predictive distribution at the test inputs.
         """
-        raise NotImplementedError
+        return self.condition(train_data)(test_inputs)
 
     @abc.abstractmethod
     def prior_kl(self, *args: tp.Any, **kwargs: tp.Any) -> ScalarFloat:
@@ -395,34 +399,6 @@ class VariationalGaussian(AbstractVariationalGaussian[L]):
             val(self.variational_root_covariance),
             whitened=False,
         )
-
-    def predict(
-        self,
-        test_inputs: Int[Array, "N D"] | Float[Array, "N D"],
-        train_data: Dataset | None = None,
-    ) -> GaussianDistribution:
-        r"""Compute the predictive distribution of the GP at the test inputs t.
-
-        This is the integral $q(f(t)) = \int p(f(t)\mid u) q(u) \mathrm{d}u$, which
-        can be computed in closed form as:
-
-        .. math::
-
-            \mathcal{N}\left(f(t); \mu t + \mathbf{K}_{tz} \mathbf{K}_{zz}^{-1} (\mu - \mu z),  \mathbf{K}_{tt} - \mathbf{K}_{tz} \mathbf{K}_{zz}^{-1} \mathbf{K}_{zt} + \mathbf{K}_{tz} \mathbf{K}_{zz}^{-1} S \mathbf{K}_{zz}^{-1} \mathbf{K}_{zt}\right).
-
-        Sugar for ``self.condition(train_data)(test_inputs)``.
-
-        Args:
-            test_inputs (Float[Array, "N D"]): The test inputs at which we wish to
-                make a prediction.
-            train_data (Dataset | None): Accepted for interface uniformity and
-                ignored, exactly as by :meth:`condition`.
-
-        Returns:
-            GaussianDistribution: The predictive distribution of the low-rank GP at
-                the test inputs.
-        """
-        return self.condition(train_data)(test_inputs)
 
 
 class GraphVariationalGaussian(VariationalGaussian[L]):
@@ -877,34 +853,6 @@ class DualVariationalGaussian(AbstractVariationalGaussian[L]):
             jnp.linalg.cholesky(variational_covariance),
             whitened=False,
         )
-
-    def predict(
-        self,
-        test_inputs: Int[Array, "N D"] | Float[Array, "N D"],
-        train_data: Dataset | None = None,
-    ) -> GaussianDistribution:
-        r"""Compute the predictive distribution of the GP at the test inputs t.
-
-        .. math::
-
-            \mathcal{N}\left(f(t);\ \mu_t
-            + \mathbf{K}_{tz}\mathbf{R}^{-1}\mathbf{K}_{zz}\lambda_1,\
-            \mathbf{K}_{tt} - \mathbf{K}_{tz}\mathbf{K}_{zz}^{-1}\mathbf{K}_{zt}
-            + \mathbf{K}_{tz}\mathbf{R}^{-1}\mathbf{K}_{zt}\right).
-
-        Sugar for ``self.condition(train_data)(test_inputs)``.
-
-        Args:
-            test_inputs (Float[Array, "N D"]): The test inputs at which we wish to
-                make a prediction.
-            train_data (Dataset | None): Accepted for interface uniformity and
-                ignored, exactly as by :meth:`condition`.
-
-        Returns:
-            GaussianDistribution: The predictive distribution of the low-rank GP at
-                the test inputs.
-        """
-        return self.condition(train_data)(test_inputs)
 
 
 class CollapsedVariationalGaussian(AbstractVariationalGaussian[GL]):
