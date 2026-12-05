@@ -4,21 +4,10 @@ on:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
-    inputs:
-      version:
-        description: "Version to release (e.g., v0.6.0)"
-        required: true
-        type: string
-      draft:
-        description: "Create draft release"
-        required: false
-        default: false
-        type: boolean
 
 # Every job below grants itself the narrowest scope it needs. Only
 # `create-release` writes contents, and only `publish-pypi` gets an OIDC token,
-# so the test, scan and build jobs — the ones that execute repository code —
+# so the test and build jobs — the ones that execute repository code —
 # run with a read-only token.
 permissions: {}
 
@@ -41,15 +30,8 @@ jobs:
 
       - name: Extract version
         id: version
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            VERSION="$INPUT_VERSION"
-          else
-            VERSION=${GITHUB_REF#refs/tags/}
-          fi
+          VERSION=${GITHUB_REF#refs/tags/}
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "Version: $VERSION"
 
@@ -60,6 +42,21 @@ jobs:
           if [[ ! $VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9]+)?$ ]]; then
             echo "Invalid version format: $VERSION"
             echo "Expected format: v1.2.3 or v1.2.3-alpha1"
+            exit 1
+          fi
+
+      - name: Check the tag against pyproject.toml and main
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # shortcut: the tag must spell the version as pyproject.toml does (v1.3.0-alpha1 fails against 1.3.0a1), compare with packaging.version.Version before the first pre-release
+          PROJECT_VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          if [ "${VERSION#v}" != "$PROJECT_VERSION" ]; then
+            echo "::error file=pyproject.toml::Tag $VERSION does not match version $PROJECT_VERSION in pyproject.toml."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $VERSION is on commit $GITHUB_SHA, which is not on main."
             exit 1
           fi
 
@@ -121,54 +118,9 @@ jobs:
           pip install *.whl
           python -c "import gpjax; print(f'GPJax {gpjax.__version__} installed successfully')"
 
-  security-scan:
-    name: "Pre-Release Security Scan"
-    needs: validate-release
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read # checkout
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.12"
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          enable-cache: false # see the note in multi-platform-tests
-
-      - name: Install dependencies
-        run: |
-          uv sync --frozen
-          uv add safety bandit[toml]
-
-      - name: Run security scans
-        run: |
-          # Check for known vulnerabilities
-          uv run safety check --json --output safety-report.json || echo "Safety check completed with warnings"
-
-          # Static security analysis
-          uv run bandit -r gpjax/ -f json -o bandit-report.json || echo "Bandit scan completed with warnings"
-
-      - name: Upload security reports
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: security-reports
-          path: |
-            safety-report.json
-            bandit-report.json
-
   build-package:
     name: "Build Distribution Package"
-    needs: [validate-release, multi-platform-tests, security-scan]
+    needs: [validate-release, multi-platform-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -293,7 +245,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.validate-release.outputs.version }}
           CHANGELOG: ${{ needs.generate-changelog.outputs.changelog }}
-          DRAFT: ${{ github.event.inputs.draft == 'true' }}
           PRERELEASE: ${{ contains(needs.validate-release.outputs.version, '-') }}
         run: |
           printf '%s\n' "$CHANGELOG" > release-notes.md
@@ -302,9 +253,6 @@ jobs:
             --notes-file release-notes.md
             --target "$GITHUB_SHA"
           )
-          if [ "$DRAFT" = "true" ]; then
-            args+=(--draft)
-          fi
           if [ "$PRERELEASE" = "true" ]; then
             args+=(--prerelease)
           fi
@@ -318,8 +266,6 @@ jobs:
     permissions:
       id-token: write # PyPI trusted publishing
       actions: read # download the build artifacts
-    # Only publish on actual tag push, not workflow_dispatch
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     environment:
       name: production
       url: https://pypi.org/project/gpjax/

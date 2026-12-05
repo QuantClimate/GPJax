@@ -44,7 +44,7 @@ reproduction instructions, or identifying stale issues. To get started, browse t
 As a contributor to GPJax, you are expected to abide by our [code of
 conduct](docs/CODE_OF_CONDUCT.md). If you feel that you have either experienced or
 witnessed behaviour that violates this standard, then we ask that you report any such
-behaviours through [this form](https://jaxgaussianprocesses.com/contact/) or reach out to
+behaviours through [this form](https://quantclimate.com/contact) or reach out to
 one of the project's [_gardeners_](https://gpjax.quantclimate.com/GOVERNANCE.html#roles).
 
 Feel free to join our [Slack
