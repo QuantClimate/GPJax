@@ -47,8 +47,8 @@ class Dataset:
 
     def __repr__(self) -> str:
         r"""Returns a string representation of the dataset."""
-        repr = f"Dataset(Number of observations: {self.n:=} - Input dimension: {self.in_dim})"
-        return repr
+        in_dim = "" if self.X is None else f" - Input dimension: {self.in_dim}"
+        return f"Dataset(Number of observations: {self.n:=}{in_dim})"
 
     def is_supervised(self) -> bool:
         r"""Returns `True` if the dataset is supervised."""
@@ -121,7 +121,11 @@ class Dataset:
 
     @classmethod
     def tree_unflatten(cls, aux_data, children):
-        return cls(*children, n_total=aux_data)
+        # JAX rebuilds from batched or placeholder leaves: do not do the checks again.
+        dataset = object.__new__(cls)
+        dataset.X, dataset.y = children
+        dataset.n_total = aux_data
+        return dataset
 
 
 def _check_shape(X: Num[Array, "..."] | None, y: Num[Array, "..."] | None) -> None:
