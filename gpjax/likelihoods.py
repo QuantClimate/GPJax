@@ -396,7 +396,11 @@ class Gaussian(AbstractLikelihood):
             GaussianDistribution: The predictive distribution with observation
             noise added to the diagonal of the covariance.
         """
+        n_data = dist.event_shape[0]
         obs_var = val(self.obs_stddev) ** 2
+        if self.num_outputs > 1:
+            # Blocked order, as MultiOutputGaussian.noise_vector documents.
+            obs_var = jnp.repeat(obs_var, n_data // self.num_outputs)
 
         if isinstance(dist, GaussianDistribution):
             diag = _diagonal_scale(dist.scale)
@@ -406,7 +410,6 @@ class Gaussian(AbstractLikelihood):
 
         # Dense fallback — widen return type to GaussianDistribution for API
         # consistency.
-        n_data = dist.event_shape[0]
         cov = dist.covariance_matrix
         noisy_cov = cov.at[jnp.diag_indices(n_data)].add(obs_var)
         return GaussianDistribution(dist.mean, lx.MatrixLinearOperator(noisy_cov))

@@ -197,6 +197,22 @@ class TestMultiOutputGaussian:
         assert isinstance(lik, Gaussian)
 
 
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+@pytest.mark.parametrize("dense", [True, False])
+def test_multi_output_gaussian_predict_adds_the_noise_of_each_output(dense, dtype):
+    obs_stddev = jnp.array([0.1, 1.0], dtype=dtype)
+    likelihood = gpx.likelihoods.MultiOutputGaussian(2, obs_stddev=obs_stddev)
+    latent_variance = jnp.arange(1.0, 7.0, dtype=dtype)
+    scale = (
+        lx.MatrixLinearOperator(jnp.diag(latent_variance))
+        if dense
+        else lx.DiagonalLinearOperator(latent_variance)
+    )
+    predictive = likelihood.predict(GaussianDistribution(jnp.zeros(6, dtype), scale))
+    noise = jnp.array([0.01, 0.01, 0.01, 1.0, 1.0, 1.0], dtype=dtype)
+    np.testing.assert_allclose(predictive.variance, latent_variance + noise, rtol=1e-5)
+
+
 def _gaussian(mean, cov):
     return GaussianDistribution(jnp.asarray(mean), lx.MatrixLinearOperator(cov))
 
