@@ -19,7 +19,9 @@ import sys
 
 from gpjax.dataset import Dataset
 from gpjax.distributions import GaussianDistribution
+from gpjax.supports import unpack_supports
 from gpjax.xarray import (
+    CellAverage,
     Cyclic,
     Standardise,
     UnitSphere,
@@ -704,3 +706,331 @@ def test_scatter_rejects_values_that_do_not_match_the_grid(field):
         spec.scatter(np.zeros((3, data.n)), name="x")
     with pytest.raises(ValueError, match="dims"):
         spec.scatter(np.zeros(data.n), name="x", dims=("sample",))
+
+
+def test_cell_average_gives_each_cell_a_support(field):
+    support = CellAverage(["lat", "lon"], num_points=2)
+    data, spec = from_xarray(
+        field, target="t2m", inputs=["lat", "lon"], support=support
+    )
+    centres, _ = from_xarray(field, target="t2m", inputs=["lat", "lon"])
+
+    points, weights = unpack_supports(data.X, n_dims=2)
+
+    # Each row holds four points of two values, then four weights.
+    assert data.X.shape == (12, 12)
+    assert spec.support == support
+    assert spec.columns == ("lat", "lon")
+    np.testing.assert_allclose(weights, np.full((12, 4), 0.25))
+    # The lat cells are 10 wide and the lon cells are 1 wide. The two
+    # Gauss-Legendre points are at 1/sqrt(3) of the half-width from the centre.
+    offsets = np.abs(np.asarray(points) - np.asarray(centres.X)[:, None, :])
+    np.testing.assert_allclose(offsets[..., 0], 5.0 / np.sqrt(3.0))
+    np.testing.assert_allclose(offsets[..., 1], 0.5 / np.sqrt(3.0))
+    np.testing.assert_allclose(points.mean(axis=1), centres.X)
+    np.testing.assert_array_equal(data.y, centres.y)
+
+
+def test_cell_average_with_one_point_is_the_cell_centre(field):
+    data, _ = from_xarray(
+        field,
+        target="t2m",
+        inputs=["lat", "lon"],
+        support=CellAverage(["lat", "lon"], num_points=1),
+    )
+    centres, _ = from_xarray(field, target="t2m", inputs=["lat", "lon"])
+
+    points, weights = unpack_supports(data.X, n_dims=2)
+
+    np.testing.assert_allclose(points[:, 0, :], centres.X)
+    np.testing.assert_array_equal(weights, np.ones((12, 1)))
+
+
+def test_an_input_that_is_not_averaged_repeats_at_each_point(field):
+    data, _ = from_xarray(
+        field,
+        target="t2m",
+        inputs=["lat", "lon", "elevation"],
+        support=CellAverage(["lat", "lon"], num_points=2),
+    )
+
+    points, _ = unpack_supports(data.X, n_dims=3)
+
+    elevation = np.tile([100.0, 200.0, 300.0, 400.0, 500.0, 600.0], 2)
+    np.testing.assert_array_equal(
+        points[:, :, 2], np.repeat(elevation[:, None], 4, axis=1)
+    )
+
+
+def test_cell_average_over_a_datetime_input_is_in_days(field):
+    data, _ = from_xarray(
+        field,
+        target="t2m",
+        inputs=["time", "lat"],
+        support=CellAverage(["time"], num_points=2),
+    )
+
+    points, _ = unpack_supports(data.X, n_dims=2)
+
+    # The times are day 0 and day 2, so the cells are [-1, 1] and [1, 3] days.
+    offset = 1.0 / np.sqrt(3.0)
+    np.testing.assert_allclose(points[0, :, 0], [-offset, offset])
+    np.testing.assert_allclose(points[-1, :, 0], [2.0 - offset, 2.0 + offset])
+    np.testing.assert_array_equal(points[0, :, 1], [10.0, 10.0])
+
+
+def test_cell_average_reads_the_cf_bounds_of_an_input(field):
+    field["lat"].attrs["bounds"] = "lat_bnds"
+    field["lat_bnds"] = (("lat", "bnds"), np.array([[8.0, 14.0], [14.0, 30.0]]))
+
+    data, _ = from_xarray(
+        field,
+        target="t2m",
+        inputs=["lat"],
+        support=CellAverage(["lat"], num_points=1),
+    )
+
+    points, _ = unpack_supports(data.X, n_dims=1)
+
+    # One point is the middle of the stored cell, not the coordinate value.
+    np.testing.assert_allclose(points[:6, 0, 0], [11.0] * 3 + [22.0] * 3)
+
+
+def test_cell_average_rejects_bounds_of_the_wrong_shape(field):
+    field["lat"].attrs["bounds"] = "lat_bnds"
+    field["lat_bnds"] = (("lat", "bnds"), np.zeros((2, 3)))
+
+    with pytest.raises(ValueError, match=r"'lat_bnds'.*one more dim of size 2"):
+        from_xarray(field, target="t2m", inputs=["lat"], support=CellAverage(["lat"]))
+
+
+def test_latitude_weights_follow_the_cosine_of_latitude(field):
+    data, _ = from_xarray(
+        field,
+        target="t2m",
+        inputs=["lat", "lon"],
+        support=CellAverage(["lat", "lon"], num_points=2, latitude="lat"),
+    )
+
+    points, weights = unpack_supports(data.X, n_dims=2)
+
+    cosine = np.cos(np.deg2rad(np.asarray(points[:, :, 0])))
+    np.testing.assert_allclose(weights.sum(axis=1), np.ones(12))
+    np.testing.assert_allclose(weights, cosine / cosine.sum(axis=1, keepdims=True))
+
+
+def test_latitude_cells_stop_at_the_pole():
+    polar = xr.Dataset(
+        {"t2m": (("lat",), [1.0, 2.0, 3.0])},
+        coords={"lat": [-90.0, -80.0, -70.0]},
+    )
+
+    data, _ = from_xarray(
+        polar,
+        target="t2m",
+        inputs=["lat"],
+        support=CellAverage(["lat"], num_points=1, latitude="lat"),
+    )
+
+    points, _ = unpack_supports(data.X, n_dims=1)
+
+    # The first cell is [-90, -85], not [-95, -85].
+    np.testing.assert_allclose(points[:, 0, 0], [-87.5, -80.0, -70.0])
+
+
+def test_transforms_apply_to_each_point_of_a_cell(field):
+    data, spec = from_xarray(
+        field,
+        target="t2m",
+        inputs=["lat", "lon"],
+        transforms=[UnitSphere()],
+        support=CellAverage(["lat", "lon"], num_points=2, latitude="lat"),
+    )
+
+    points, _ = unpack_supports(data.X, n_dims=3)
+
+    assert data.X.shape == (12, 16)
+    assert spec.columns == ("sphere_x", "sphere_y", "sphere_z")
+    np.testing.assert_allclose(np.linalg.norm(points, axis=2), np.ones((12, 4)))
+
+
+def test_cell_average_must_name_inputs(field):
+    with pytest.raises(ValueError, match=r"\['lon'\], which are not among the inputs"):
+        from_xarray(
+            field,
+            target="t2m",
+            inputs=["lat"],
+            support=CellAverage(["lat", "lon"]),
+        )
+
+
+def test_cell_average_needs_an_input_with_one_dim(field):
+    with pytest.raises(ValueError, match="'elevation' to have one dim"):
+        from_xarray(
+            field,
+            target="t2m",
+            inputs=["lat", "elevation"],
+            support=CellAverage(["elevation"]),
+        )
+
+
+def test_cell_average_cannot_infer_the_bounds_of_one_value(field):
+    with pytest.raises(ValueError, match="cannot find the cell bounds of 'lat'"):
+        from_xarray(
+            field.isel(lat=[0]),
+            target="t2m",
+            inputs=["lat", "lon"],
+            support=CellAverage(["lat"]),
+        )
+
+
+@pytest.mark.parametrize(
+    ("arguments", "error", "message"),
+    [
+        ({"names": "lat"}, TypeError, "not a string"),
+        ({"names": []}, ValueError, "at least one input"),
+        ({"names": ["lat", "lat"]}, ValueError, "duplicate names"),
+        ({"names": ["lat"], "num_points": 0}, ValueError, "num_points must be"),
+        ({"names": ["lat"], "latitude": "lon"}, ValueError, "latitude 'lon' must"),
+    ],
+)
+def test_cell_average_rejects_invalid_arguments(arguments, error, message):
+    with pytest.raises(error, match=message):
+        CellAverage(**arguments)
+
+
+def test_spec_repr_names_the_cell_average(field):
+    _, spec = from_xarray(
+        field,
+        target="t2m",
+        inputs=["lat", "lon"],
+        support=CellAverage(["lat", "lon"]),
+    )
+
+    assert repr(spec) == (
+        "GridSpec(target='t2m', inputs=('lat', 'lon'), "
+        "grid={'time': 2, 'lat': 2, 'lon': 3}, kept=12, dropped=0, "
+        "cell_average=('lat', 'lon'))"
+    )
+
+
+def test_inputs_for_gives_points_unless_cell_averages_are_requested(field):
+    _, spec = from_xarray(
+        field,
+        target="t2m",
+        inputs=["lat", "lon"],
+        support=CellAverage(["lat", "lon"], num_points=2),
+    )
+    grid = field.drop_vars("t2m")
+
+    points, point_spec = spec.inputs_for(grid)
+    cells, cell_spec = spec.inputs_for(grid, cell_average=True)
+
+    assert points.shape == (6, 2)
+    assert cells.shape == (6, 12)
+    assert point_spec.n_kept == cell_spec.n_kept == 6
+    cell_points, cell_weights = unpack_supports(cells, n_dims=2)
+    np.testing.assert_allclose(cell_points.mean(axis=1), points)
+    np.testing.assert_allclose(cell_weights, np.full((6, 4), 0.25))
+
+
+def test_cell_average_prediction_needs_a_spec_with_a_cell_average(field):
+    _, spec = from_xarray(field, target="t2m", inputs=["lat", "lon"])
+
+    with pytest.raises(ValueError, match="needs a spec with a cell average"):
+        spec.inputs_for(field, cell_average=True)
+    with pytest.raises(ValueError, match="needs a spec with a cell average"):
+        spec.predict(_toy_predict_fn, field, cell_average=True)
+
+
+@pytest.mark.parametrize("chunk_size", [1, 4, 100])
+def test_predict_of_cell_averages_matches_inputs_for_then_to_xarray(
+    field, gappy_grid, chunk_size
+):
+    _, spec = from_xarray(
+        field,
+        target="t2m",
+        inputs=["time", "lat", "elevation"],
+        transforms=[Standardise()],
+        support=CellAverage(["time", "lat"], num_points=2),
+    )
+    test_inputs, test_spec = spec.inputs_for(gappy_grid, cell_average=True)
+    expected = test_spec.to_xarray(_toy_predict_fn(test_inputs))
+
+    out = spec.predict(
+        _toy_predict_fn, gappy_grid, chunk_size=chunk_size, cell_average=True
+    )
+
+    # Ten cells have an elevation. Each has four points of three values.
+    assert test_inputs.shape == (10, 16)
+    xr.testing.assert_allclose(out, expected)
+    assert np.isnan(out["t2m_mean"][:, 1, 2]).all()
+
+
+def test_predict_of_cell_averages_keeps_a_dask_grid_lazy(field):
+    pytest.importorskip("dask")
+    _, spec = from_xarray(
+        field,
+        target="t2m",
+        inputs=["lat", "lon"],
+        support=CellAverage(["lat", "lon"], num_points=2),
+    )
+    calls = []
+
+    def predict_fn(inputs):
+        calls.append(inputs.shape)
+        return _toy_predict_fn(inputs)
+
+    # A block holds one latitude, so its cell bounds must come from the grid.
+    lazy = spec.predict(
+        predict_fn, field.chunk({"lat": 1}), chunk_size=4, cell_average=True
+    )
+
+    assert lazy["t2m_mean"].chunks == ((1, 1), (3,))
+    assert calls == []
+    eager = spec.predict(_toy_predict_fn, field, chunk_size=4, cell_average=True)
+    xr.testing.assert_allclose(lazy.compute(), eager)
+
+
+def test_cell_averages_recover_a_field_that_cell_centres_smooth():
+    import gpjax as gpx
+
+    wave_number = 2.0 * np.pi / 60.0
+
+    def mean_over(lower, upper):
+        """The mean of sin(wave_number * lon) over [lower, upper]."""
+        difference = np.cos(wave_number * lower) - np.cos(wave_number * upper)
+        return difference / (wave_number * (upper - lower))
+
+    # Each cell is a quarter of a wavelength wide, so its mean is 0.90 of the
+    # value at its centre.
+    centres = np.arange(7.5, 360.0, 15.0)
+    coarse = xr.Dataset(
+        {"t2m": (("lon",), mean_over(centres - 7.5, centres + 7.5))},
+        coords={"lon": centres},
+    )
+    fine = xr.Dataset(coords={"lon": np.arange(60.0, 300.0, 1.0)})
+    truth = np.sin(wave_number * fine["lon"])
+
+    def predict(support, grid, **kwargs):
+        data, spec = from_xarray(coarse, target="t2m", inputs=["lon"], support=support)
+        kernel = gpx.kernels.RBF(lengthscale=12.0)
+        if support is not None:
+            kernel = gpx.kernels.Averaged(kernel, n_dims=1)
+        prior = gpx.gps.Prior(mean_function=gpx.mean_functions.Zero(), kernel=kernel)
+        model = prior * gpx.likelihoods.Gaussian(obs_stddev=0.01)
+        posterior = model.condition(data)
+        return spec.predict(
+            lambda x: posterior(x, covariance="diagonal"), grid, **kwargs
+        )
+
+    cell_average = CellAverage(["lon"], num_points=3)
+    from_centres = predict(None, fine)
+    from_averages = predict(cell_average, fine)
+    cell_means = predict(cell_average, coarse, cell_average=True)
+
+    # Read as values at the cell centres, the data lose a tenth of each peak.
+    assert float(np.abs(from_centres["t2m_mean"] - truth).max()) > 0.08
+    np.testing.assert_allclose(from_averages["t2m_mean"], truth, atol=0.03)
+    # The mean of the predicted field over each cell is the observation.
+    np.testing.assert_allclose(cell_means["t2m_mean"], coarse["t2m"], atol=0.01)
