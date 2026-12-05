@@ -427,8 +427,9 @@ opt_model, history = gpx.fit(
 )
 ```
 
-Internally, `fit` now splits the model with `eqx.partition(model, eqx.is_array)`
-so only concrete JAX arrays participate in the gradient update; everything
+Internally, `fit` now splits the model with
+`eqx.partition(model, eqx.is_inexact_array)` so only floating-point JAX arrays
+participate in the gradient update; everything
 wrapped in `paramax.non_trainable` is held constant.
 
 #### 5. register_parameters removed

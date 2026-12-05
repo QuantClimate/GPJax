@@ -84,6 +84,7 @@ class GaussianDistribution(Distribution):
     """
 
     support = constraints.real_vector
+    pytree_data_fields = ("loc", "scale")
 
     def __init__(
         self,

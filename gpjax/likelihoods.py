@@ -283,15 +283,17 @@ class AbstractHeteroscedasticLikelihood(AbstractLikelihood):
     ):
         if isinstance(noise_transform, AbstractNoiseTransform):
             self.noise_transform = noise_transform
+        elif noise_transform is jnp.exp or noise_transform is np.exp:
+            self.noise_transform = LogNormalTransform()
+        elif noise_transform is jnn.softplus:
+            self.noise_transform = SoftplusTransform()
         else:
-            transform_name = getattr(noise_transform, "__name__", "")
-            if noise_transform is jnp.exp or transform_name == "exp":
-                self.noise_transform = LogNormalTransform()
-            else:
-                # Default to SoftplusTransform for softplus or unknown callables (legacy behavior used quadrature)
-                # Note: If an unknown callable is passed, we technically use SoftplusTransform which applies softplus.
-                # Users should implement AbstractNoiseTransform for custom transforms.
-                self.noise_transform = SoftplusTransform()
+            raise TypeError(
+                "noise_transform must be an AbstractNoiseTransform, jnp.exp or "
+                f"jax.nn.softplus, not {noise_transform!r}. For a different "
+                "transform, subclass AbstractNoiseTransform and implement "
+                "__call__ and moments."
+            )
 
         super().__init__(integrator=integrator)
 
@@ -341,19 +343,21 @@ class Gaussian(AbstractLikelihood):
 
     def __init__(
         self,
-        obs_stddev: ScalarFloat | Float[Array, "#N"] | NonNegativeReal = 1.0,
+        obs_stddev: ScalarFloat | Float[Array, "#N"] | AbstractUnwrappable = 1.0,
         integrator: AbstractIntegrator = AnalyticalGaussianIntegrator(),
     ):
         r"""Initializes the Gaussian likelihood.
 
         Args:
-            obs_stddev (Union[ScalarFloat, Float[Array, "#N"]]): the standard deviation
-                of the Gaussian observation noise.
+            obs_stddev (Union[ScalarFloat, Float[Array, "#N"], AbstractUnwrappable]):
+                the standard deviation of the Gaussian observation noise. A
+                parameter, for example ``paramax.non_trainable(jnp.asarray(0.0))``,
+                is kept as it is.
             integrator (AbstractIntegrator): The integrator to be used for computing expected log
                 likelihoods. Must be an instance of `AbstractIntegrator`. For the Gaussian likelihood, this defaults to
                 the `AnalyticalGaussianIntegrator`, as the expected log likelihood can be computed analytically.
         """
-        if not isinstance(obs_stddev, NonNegativeReal):
+        if not isinstance(obs_stddev, AbstractUnwrappable):
             obs_stddev = NonNegativeReal(jnp.asarray(obs_stddev))
         self.obs_stddev = obs_stddev
         self.num_outputs = 1
@@ -396,7 +400,11 @@ class Gaussian(AbstractLikelihood):
             GaussianDistribution: The predictive distribution with observation
             noise added to the diagonal of the covariance.
         """
+        n_data = dist.event_shape[0]
         obs_var = val(self.obs_stddev) ** 2
+        if self.num_outputs > 1:
+            # Blocked order, as MultiOutputGaussian.noise_vector documents.
+            obs_var = jnp.repeat(obs_var, n_data // self.num_outputs)
 
         if isinstance(dist, GaussianDistribution):
             diag = _diagonal_scale(dist.scale)
@@ -406,7 +414,6 @@ class Gaussian(AbstractLikelihood):
 
         # Dense fallback — widen return type to GaussianDistribution for API
         # consistency.
-        n_data = dist.event_shape[0]
         cov = dist.covariance_matrix
         noisy_cov = cov.at[jnp.diag_indices(n_data)].add(obs_var)
         return GaussianDistribution(dist.mean, lx.MatrixLinearOperator(noisy_cov))
@@ -428,18 +435,18 @@ class MultiOutputGaussian(Gaussian):
     Args:
         num_outputs: Number of output dimensions (P).
         obs_stddev: Per-output noise standard deviation. Scalar broadcasts to [P].
+            A parameter wrapper, for example ``paramax.non_trainable(...)``, is
+            kept as it is.
     """
 
     def __init__(
         self,
         num_outputs: int,
-        obs_stddev: float | Float[Array, " P"] = 1.0,
+        obs_stddev: float | Float[Array, " P"] | AbstractUnwrappable = 1.0,
     ):
         if isinstance(obs_stddev, (int, float)):
             obs_stddev = jnp.full(num_outputs, float(obs_stddev))
-        super().__init__(
-            obs_stddev=NonNegativeReal(jnp.asarray(obs_stddev)),
-        )
+        super().__init__(obs_stddev=obs_stddev)
         self.num_outputs = num_outputs
 
     def noise_vector(self, n: int) -> Float[Array, " NP"]:
@@ -474,7 +481,7 @@ class HeteroscedasticGaussian(AbstractHeteroscedasticLikelihood):
 
         n_data = dist.event_shape[0]
         noise_mean = noise_dist.mean
-        noise_variance = jnp.diag(noise_dist.covariance_matrix)
+        noise_variance = noise_dist.variance
         noise_stats = self.noise_statistics(
             noise_mean[..., None], noise_variance[..., None]
         )
@@ -580,7 +587,7 @@ class Bernoulli(AbstractLikelihood):
         Returns:
             npd.Bernoulli: The pointwise predictive distribution.
         """
-        variance = jnp.diag(dist.covariance_matrix)
+        variance = dist.variance
         mean = dist.mean.ravel()
         return self.link_function(mean / jnp.sqrt(1.0 + variance))
 
@@ -728,19 +735,19 @@ class StudentT(AbstractLikelihood):
 
     def __init__(
         self,
-        degrees_of_freedom: ScalarFloat | PositiveReal = 4.0,
-        scale: ScalarFloat | PositiveReal = 1.0,
+        degrees_of_freedom: ScalarFloat | AbstractUnwrappable = 4.0,
+        scale: ScalarFloat | AbstractUnwrappable = 1.0,
         integrator: AbstractIntegrator = GHQuadratureIntegrator(num_points=20),
     ):
         r"""Initializes the Student's t likelihood.
 
         Args:
-            degrees_of_freedom (Union[ScalarFloat, PositiveReal]): the degrees
+            degrees_of_freedom (Union[ScalarFloat, AbstractUnwrappable]): the degrees
                 of freedom of the Student's t distribution. Lower values give
                 heavier tails and hence more robustness to outliers; as the
                 degrees of freedom grow large the distribution approaches a
                 Gaussian.
-            scale (Union[ScalarFloat, PositiveReal]): the scale of the
+            scale (Union[ScalarFloat, AbstractUnwrappable]): the scale of the
                 Student's t observation noise. Note this is not the
                 observation standard deviation: for `degrees_of_freedom > 2`
                 the variance is `scale**2 * degrees_of_freedom /
@@ -750,11 +757,11 @@ class StudentT(AbstractLikelihood):
                 `GHQuadratureIntegrator`, as the Student's t expected log likelihood has no
                 closed form.
         """
-        if not isinstance(degrees_of_freedom, PositiveReal):
+        if not isinstance(degrees_of_freedom, AbstractUnwrappable):
             degrees_of_freedom = PositiveReal(jnp.asarray(degrees_of_freedom))
         self.degrees_of_freedom = degrees_of_freedom
 
-        if not isinstance(scale, PositiveReal):
+        if not isinstance(scale, AbstractUnwrappable):
             scale = PositiveReal(jnp.asarray(scale))
         self.scale = scale
 

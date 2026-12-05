@@ -13,7 +13,6 @@
 # limitations under the License.
 # ==============================================================================
 
-import abc
 import typing as tp
 
 from jax import vmap
@@ -69,10 +68,10 @@ class AbstractKernelComputation:
             lx.MatrixLinearOperator(Kxx), lx.positive_semidefinite_tag
         )
 
-    @abc.abstractmethod
     def _cross_covariance(
         self, kernel: K, x: Num[Array, "N D"], y: Num[Array, "M D"]
-    ) -> Float[Array, "N M"]: ...
+    ) -> Float[Array, "N M"]:
+        return vmap(lambda x: vmap(lambda y: kernel(x, y))(y))(x)
 
     def cross_covariance(
         self, kernel: K, x: Num[Array, "N D"], y: Num[Array, "M D"]
