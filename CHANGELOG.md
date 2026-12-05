@@ -21,6 +21,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   log likelihood; it needs a random key, which you give as
   `elbo(q, data, key=key)` (see ADR-0002). `lx.diagonal` now works on
   `BlockDiag`.
+- **New example: *Wind Turbine Power Curves*.** How much annual energy can a
+  lender rely on from a wind turbine? A heteroscedastic sparse variational GP,
+  trained on mini-batches, learns the power curve and its scatter from 10-minute
+  data of a Kelmarsh turbine, 2018 to 2021 (CC BY 4.0). A check on 2022, which the
+  fit did not see, comes first; then joint samples of the curve and 30 years of
+  ERA5 wind give the P50 and the P90, and the sources of their uncertainty.
+- **New example: *Electricity Demand and Temperature*.** How much capacity does
+  next year's peak demand need in severe weather? An orthogonal additive kernel
+  (OAK) GP with a day-to-day persistence term learns the daily peak of ERCOT from
+  the temperature, the season, the day type and the growth (EIA-930 and NOAA
+  GHCN-Daily, both public domain). A check on 2026, which the fit did not see,
+  comes first; then replays of past weather give the 1-in-10 peak of 2026.
+- **New example: *Rainfall Index Basis Risk*.** A rainfall index cover pays on a
+  satellite estimate, not on the rain at the farm. An exact GP for each season,
+  with shared hyperparameters, merges public GHCN-Daily gauges in Oklahoma with
+  the satellite-only CHIRP v3. The notebook maps the probability that the cover
+  does not pay for a farm shortfall, checks it at held-out gauges, and shows
+  what fewer gauges cost.
+- **New example: *Extreme Rainfall Return Levels*.** How large is the 100-year
+  daily rainfall around the Ahr and the Erft, and how rare was 14 July 2021?
+  `HeteroscedasticGEV` with two latent GPs, fitted by variational inference to
+  195 DWD gauges (CC BY 4.0), is checked at held-out gauges, and its interval is
+  widened for the dependence between gauges. It then maps the 100-year rainfall
+  and the return period of 14 July 2021 on the 1 km HYRAS-DE grid.
+- **New example: *Extreme Heat Attribution*.** How often must the Pacific
+  Northwest expect heat like that of June 2021, now and at 2 °C of warming? A GEV
+  model with GPs over space for the location, its trend with global temperature
+  and the scale is fitted by NUTS to 59 GHCN-Daily stations, with HadCRUT5 (OGL
+  v3). Its shared parts are widened for the dependence between stations; it is
+  checked on 2022–2025 and gives return periods and 1-in-50 temperatures.
 
 ## [1.2.0] — 2026-11-25
 
