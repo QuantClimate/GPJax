@@ -4,7 +4,7 @@ import equinox as eqx
 import jax.random as jr
 from jaxtyping import Float
 
-from gpjax.kernels.base import AbstractKernel
+from gpjax.kernels.base import AbstractKernel, val
 from gpjax.kernels.computations import BasisFunctionComputation
 from gpjax.kernels.stationary.base import StationaryKernel
 from gpjax.typing import (
@@ -46,9 +46,11 @@ class RFF(AbstractKernel):
         Args:
             base_kernel (StationaryKernel): The base kernel to be approximated.
             num_basis_fns (int): The number of basis functions to use in the approximation.
-            frequencies (Float[Array, "M D"] | None): The frequencies to use in the approximation.
-                If None, the frequencies are sampled from the spectral density of the base
-                kernel.
+            frequencies (Float[Array, "M D"] | None): The draws from the spectral
+                density of the base kernel at lengthscale 1. The features divide the
+                inputs by the lengthscale of the base kernel, so the approximation
+                follows a change of the lengthscale. If None, the draws are sampled
+                from the spectral density of the base kernel.
             compute_engine (BasisFunctionComputation): The computation engine to use for
                 the basis function computation.
             key (KeyArray): The random key to use for sampling the frequencies.
@@ -62,12 +64,10 @@ class RFF(AbstractKernel):
                     "Expected the number of dimensions to be specified for the base kernel. "
                     "Please specify the n_dims argument for the base kernel."
                 )
-            # The spectral measure is a D-dimensional distribution already
-            # carrying the lengthscale as its inverse scale, so the draws are
-            # the frequencies ω themselves — no further rescaling downstream.
+            # Keep draws at lengthscale 1: the spectral density scales them by 1/ℓ.
             frequencies = base_kernel.spectral_density.sample(
                 key, (num_basis_fns,)
-            )  # [M, D]
+            ) * val(base_kernel.lengthscale)  # [M, D]
 
         self.base_kernel = base_kernel
         self.num_basis_fns = num_basis_fns
