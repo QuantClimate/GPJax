@@ -1,3 +1,4 @@
+import functools
 import math
 
 import equinox as eqx
@@ -6,11 +7,15 @@ import jax.core
 from jax.nn import softplus
 import jax.numpy as jnp
 import jax.random as jr
+from jax.typing import DTypeLike
+from jaxtyping import Float
 import numpy as np
 from numpyro.distributions import biject_to, constraints
 from numpyro.distributions.transforms import SoftplusLowerCholeskyTransform
 import paramax
 from paramax import AbstractUnwrappable
+
+from gpjax.typing import Array
 
 # numpyro's biject_to is a ConstraintRegistry that maps constraints to
 # bijective transforms for unconstrained optimisation:
@@ -55,6 +60,46 @@ class _DtypePreservingSoftplusLowerCholeskyTransform(SoftplusLowerCholeskyTransf
 
 
 _dtype_preserving_lower_cholesky = _DtypePreservingSoftplusLowerCholeskyTransform()
+
+
+def _triangular_size(packed_size: int) -> int:
+    """Return ``m`` such that ``m * (m + 1) // 2 == packed_size``.
+
+    Args:
+        packed_size: Number of packed lower-triangular entries along the last axis.
+
+    Returns:
+        The non-negative matrix order ``m``.
+
+    Raises:
+        ValueError: If ``packed_size`` is not a triangular number ``m * (m + 1) // 2``.
+    """
+    if packed_size < 0:
+        raise ValueError(
+            "Packed length must be a triangular number m * (m + 1) // 2, "
+            f"got {packed_size}."
+        )
+    discriminant = 1 + 8 * packed_size
+    root = math.isqrt(discriminant)
+    if root * root != discriminant:
+        raise ValueError(
+            "Packed length must be a triangular number m * (m + 1) // 2, "
+            f"got {packed_size}."
+        )
+    return (root - 1) // 2
+
+
+@functools.partial(jax.jit, static_argnums=(0, 1, 2))
+def _packed_identity(
+    size: int,
+    batch_shape: tuple[int, ...],
+    dtype: jnp.dtype,
+) -> jax.Array:
+    """Build the packed unconstrained representation of an identity matrix."""
+    diag_value = biject_to(constraints.softplus_positive).inv(jnp.ones((), dtype=dtype))
+    off_diag = jnp.zeros((*batch_shape, size * (size - 1) // 2), dtype=dtype)
+    diag = jnp.full((*batch_shape, size), diag_value, dtype=dtype)
+    return jnp.concatenate([off_diag, diag], axis=-1)
 
 
 def val(x):
@@ -162,10 +207,14 @@ class SigmoidBounded(AbstractUnwrappable):
 
 
 class LowerTriangular(AbstractUnwrappable):
-    """Lower-triangular matrix parameter with positive diagonal (Cholesky factor).
+    r"""Lower-triangular matrix parameter with positive diagonal (Cholesky factor).
 
     Stored as a flat vector; ``unwrap()`` fills a lower-triangular matrix
     with softplus applied to the diagonal entries.
+
+    To avoid allocating and inverting a dense $m \times m$ matrix, construct
+    from packed unconstrained values with :meth:`from_packed` or build an
+    identity factor directly with :meth:`identity`.
     """
 
     _constraint = constraints.softplus_lower_cholesky
@@ -174,6 +223,136 @@ class LowerTriangular(AbstractUnwrappable):
     def __init__(self, value):
         value = jnp.asarray(value)
         self._flat = _dtype_preserving_lower_cholesky.inv(value)
+
+    @classmethod
+    def _from_flat(cls, flat: jax.Array) -> "LowerTriangular":
+        instance = object.__new__(cls)
+        object.__setattr__(instance, "_flat", flat)
+        return instance
+
+    def _matrix_shape(self) -> tuple[int, ...]:
+        """Return the unwrapped matrix shape without materialising the dense matrix."""
+        flat = val(self._flat)
+        size = _triangular_size(flat.shape[-1])
+        return (*flat.shape[:-1], size, size)
+
+    @classmethod
+    def from_packed(cls, flat: Float[Array, "... P"]) -> "LowerTriangular":
+        r"""Build a ``LowerTriangular`` directly from its packed unconstrained values.
+
+        This avoids allocating a dense $m \times m$ matrix or running the
+        inverse fill-triangular transform. It is safe under ``jax.jit``,
+        ``jax.grad``, and ``jax.vmap``, and preserves the input dtype.
+
+        **Packed layout.** For an $m \times m$ lower-triangular matrix $L$,
+        the last axis has length $P = m(m + 1) / 2$:
+
+        - ``flat[..., :-m]`` holds the $m(m - 1) / 2$ strictly lower-triangular
+          entries $L_{ij}$ ($i > j$) in row-major order, matching
+          ``jnp.tril_indices(m, k=-1)`` (``L[1, 0], L[2, 0], L[2, 1], ...``),
+          stored unconstrained.
+        - ``flat[..., -m:]`` holds the $m$ diagonal entries on the
+          unconstrained inverse-softplus scale,
+          ``softplus_inv(L[i, i]) = log(expm1(L[i, i]))`` for
+          $i = 0, \dots, m - 1$; ``unwrap()`` applies ``jax.nn.softplus`` to
+          recover the strictly positive diagonal.
+
+        Leading batch dimensions ``(*batch, P)`` are supported and unwrap to
+        ``(*batch, m, m)``.
+
+        Args:
+            flat: Floating-point array of shape ``(*batch, m * (m + 1) // 2)``
+                with ``ndim >= 1`` and triangular trailing length (for ``m >= 0``).
+
+        Returns:
+            A ``LowerTriangular`` parameter storing ``flat`` without copying
+            when ``flat`` is already a ``jax.Array``.
+
+        Raises:
+            ValueError: If ``flat`` has ``ndim < 1``, a non-floating dtype, or
+                a trailing length that is not a triangular number
+                ``m * (m + 1) // 2``.
+
+        Example:
+            >>> import jax.numpy as jnp
+            >>> from gpjax.parameters import LowerTriangular
+            >>> diag = jnp.log(jnp.expm1(jnp.array([1.0, 2.0])))
+            >>> flat = jnp.concatenate([jnp.array([0.5]), diag])
+            >>> p = LowerTriangular.from_packed(flat)
+            >>> bool(jnp.allclose(p.unwrap(), jnp.array([[1.0, 0.0], [0.5, 2.0]])))
+            True
+        """
+        arr = jnp.asarray(flat)
+        if arr.ndim < 1:
+            raise ValueError(
+                f"Packed values must have at least 1 dimension, got shape {arr.shape}."
+            )
+        if not jnp.issubdtype(arr.dtype, jnp.floating):
+            raise ValueError(
+                f"Packed values must have a floating-point dtype, got {arr.dtype}."
+            )
+        _triangular_size(arr.shape[-1])
+        return cls._from_flat(arr)
+
+    @classmethod
+    def identity(
+        cls,
+        size: int,
+        dtype: DTypeLike | None = None,
+        *,
+        batch_shape: tuple[int, ...] = (),
+    ) -> "LowerTriangular":
+        r"""Build a ``LowerTriangular`` representing an identity matrix directly.
+
+        Constructs the packed unconstrained vector directly, with zeros below
+        the diagonal and ``softplus_inv(1)`` on the diagonal, without
+        allocating a dense $m \times m$ matrix. Safe under ``jax.jit``.
+
+        Args:
+            size: Non-negative matrix order $m$.
+            dtype: Floating-point dtype for the packed storage. Defaults to
+                JAX's active default float dtype (``float64`` when
+                ``jax_enable_x64`` is enabled, otherwise ``float32``).
+            batch_shape: Optional leading batch dimensions. For example,
+                ``batch_shape=(3,)`` builds a parameter that unwraps to shape
+                ``(3, size, size)``.
+
+        Returns:
+            A ``LowerTriangular`` parameter whose ``unwrap()`` equals
+            ``jnp.eye(size, dtype=dtype)`` broadcast to ``(*batch_shape, size, size)``.
+
+        Raises:
+            ValueError: If ``size`` is not a non-negative integer,
+                ``batch_shape`` contains negative or non-integer entries, or
+                ``dtype`` is not a floating-point dtype.
+
+        Example:
+            >>> import jax.numpy as jnp
+            >>> from gpjax.parameters import LowerTriangular
+            >>> p = LowerTriangular.identity(3)
+            >>> bool(jnp.allclose(p.unwrap(), jnp.eye(3)))
+            True
+        """
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise ValueError(f"size must be a non-negative integer, got {size!r}.")
+        if not isinstance(batch_shape, tuple) or any(
+            isinstance(dim, bool) or not isinstance(dim, int) or dim < 0
+            for dim in batch_shape
+        ):
+            raise ValueError(
+                "batch_shape must be a tuple of non-negative integers, "
+                f"got {batch_shape!r}."
+            )
+        if dtype is None:
+            resolved_dtype = jnp.result_type(float)
+        else:
+            resolved_dtype = jnp.result_type(dtype)
+            if not jnp.issubdtype(resolved_dtype, jnp.floating):
+                raise ValueError(
+                    f"dtype must be a floating-point dtype, got {resolved_dtype}."
+                )
+        flat = _packed_identity(size, batch_shape, resolved_dtype)
+        return cls._from_flat(flat)
 
     def unwrap(self):
         return _dtype_preserving_lower_cholesky(self._flat)
