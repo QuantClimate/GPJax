@@ -57,8 +57,7 @@ updates:
     commit-message:
       prefix: "ci"
       include: "scope"
-    # `github_actions` (underscore) is the label that exists in the repo;
-    # `github-actions` from labels.yml has never been synced and is ignored.
+    # `github_actions` (underscore) is the label that exists in the repo.
     labels:
       - "github_actions"
       - "automated"

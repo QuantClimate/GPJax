@@ -14,14 +14,16 @@ on:
   schedule:
     - cron: '30 4 * * 1'  # Weekly on Mondays at 4:30 AM UTC
 
-# Neither job writes back to GitHub: the dependency scan uploads its reports as
-# workflow artifacts and TruffleHog reports through the step log, so no
+# Neither job writes back to GitHub: the bandit job uploads its report as a
+# workflow artifact and TruffleHog reports through the step log, so no
 # security-events scope is needed. Each job grants itself read access for its
 # own checkout.
 permissions: {}
 
 jobs:
   dependency-scan:
+    # The name is a required check on `main`, so it stays. Dependabot alerts
+    # find vulnerable dependencies; this job runs bandit on the source code.
     name: Dependency Vulnerability Scan
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -49,17 +51,10 @@ jobs:
       run: |
         uv sync --frozen
 
-    - name: Run safety check
-      continue-on-error: true
-      run: |
-        uv add safety
-        uv run safety check --json --output safety-report.json
-
     # The first run writes every finding, low severity included, to the log.
     # The second writes the medium- and high-severity findings to
-    # bandit-report.json.
+    # bandit-report.json, and fails the job if it finds one.
     - name: Run bandit security linter
-      continue-on-error: true
       run: |
         uv add bandit[toml]
         uv run bandit -r gpjax/ skgp/src/ || true
@@ -70,9 +65,7 @@ jobs:
       if: always()
       with:
         name: security-scan-results
-        path: |
-          safety-report.json
-          bandit-report.json
+        path: bandit-report.json
         retention-days: 30
 
   secrets-scan:
