@@ -14,6 +14,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `gpjax.__version__` reads it from the metadata of the installed package.
   Thus `import gpjax` needs an installed GPJax; a source folder on `sys.path`
   alone is not sufficient.
+- **A release tag must equal the package version.** The release workflows of
+  GPJax and skgp fail when the tag is not the version in `pyproject.toml` (or
+  `skgp/pyproject.toml`), or when the tagged commit is not on `main`. A release
+  can no longer be started by hand.
+- **The docs check on a pull request executes the example notebooks again when
+  `gpjax/` or `uv.lock` changes.** The weekly full render executes every
+  notebook, so the published outputs are at most 7 days old.
+- **Code of Conduct reports go to <https://quantclimate.com/contact>.** The old
+  contact address no longer belongs to the project.
+
+### Removed
+
+- The dev dependencies `interrogate`, `codespell`, `absolufy-imports` and
+  `pytest-beartype`, which no task or workflow used.
+- `static/CONTRIBUTING.md`. The contributing guide is `docs/contributing.md`.
 
 ### Fixed
 
