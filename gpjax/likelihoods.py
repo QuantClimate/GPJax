@@ -341,19 +341,21 @@ class Gaussian(AbstractLikelihood):
 
     def __init__(
         self,
-        obs_stddev: ScalarFloat | Float[Array, "#N"] | NonNegativeReal = 1.0,
+        obs_stddev: ScalarFloat | Float[Array, "#N"] | AbstractUnwrappable = 1.0,
         integrator: AbstractIntegrator = AnalyticalGaussianIntegrator(),
     ):
         r"""Initializes the Gaussian likelihood.
 
         Args:
-            obs_stddev (Union[ScalarFloat, Float[Array, "#N"]]): the standard deviation
-                of the Gaussian observation noise.
+            obs_stddev (Union[ScalarFloat, Float[Array, "#N"], AbstractUnwrappable]):
+                the standard deviation of the Gaussian observation noise. A
+                parameter, for example ``paramax.non_trainable(jnp.asarray(0.0))``,
+                is kept as it is.
             integrator (AbstractIntegrator): The integrator to be used for computing expected log
                 likelihoods. Must be an instance of `AbstractIntegrator`. For the Gaussian likelihood, this defaults to
                 the `AnalyticalGaussianIntegrator`, as the expected log likelihood can be computed analytically.
         """
-        if not isinstance(obs_stddev, NonNegativeReal):
+        if not isinstance(obs_stddev, AbstractUnwrappable):
             obs_stddev = NonNegativeReal(jnp.asarray(obs_stddev))
         self.obs_stddev = obs_stddev
         self.num_outputs = 1
@@ -731,19 +733,19 @@ class StudentT(AbstractLikelihood):
 
     def __init__(
         self,
-        degrees_of_freedom: ScalarFloat | PositiveReal = 4.0,
-        scale: ScalarFloat | PositiveReal = 1.0,
+        degrees_of_freedom: ScalarFloat | AbstractUnwrappable = 4.0,
+        scale: ScalarFloat | AbstractUnwrappable = 1.0,
         integrator: AbstractIntegrator = GHQuadratureIntegrator(num_points=20),
     ):
         r"""Initializes the Student's t likelihood.
 
         Args:
-            degrees_of_freedom (Union[ScalarFloat, PositiveReal]): the degrees
+            degrees_of_freedom (Union[ScalarFloat, AbstractUnwrappable]): the degrees
                 of freedom of the Student's t distribution. Lower values give
                 heavier tails and hence more robustness to outliers; as the
                 degrees of freedom grow large the distribution approaches a
                 Gaussian.
-            scale (Union[ScalarFloat, PositiveReal]): the scale of the
+            scale (Union[ScalarFloat, AbstractUnwrappable]): the scale of the
                 Student's t observation noise. Note this is not the
                 observation standard deviation: for `degrees_of_freedom > 2`
                 the variance is `scale**2 * degrees_of_freedom /
@@ -753,11 +755,11 @@ class StudentT(AbstractLikelihood):
                 `GHQuadratureIntegrator`, as the Student's t expected log likelihood has no
                 closed form.
         """
-        if not isinstance(degrees_of_freedom, PositiveReal):
+        if not isinstance(degrees_of_freedom, AbstractUnwrappable):
             degrees_of_freedom = PositiveReal(jnp.asarray(degrees_of_freedom))
         self.degrees_of_freedom = degrees_of_freedom
 
-        if not isinstance(scale, PositiveReal):
+        if not isinstance(scale, AbstractUnwrappable):
             scale = PositiveReal(jnp.asarray(scale))
         self.scale = scale
 

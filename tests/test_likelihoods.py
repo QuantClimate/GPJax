@@ -153,6 +153,22 @@ def test_studentt_likelihood_scale():
     assert jnp.allclose(dist.scale, 0.5)
 
 
+def test_likelihoods_keep_a_parameter_of_the_user():
+    # float64 only: Dataset refuses float32 inputs with a warning.
+    likelihood = Gaussian(obs_stddev=paramax.non_trainable(jnp.asarray(0.0)))
+    assert val(likelihood.obs_stddev) == 0.0
+
+    x = jnp.linspace(-1.0, 1.0, 5).reshape(-1, 1)
+    prior = gpx.gps.Prior(
+        mean_function=gpx.mean_functions.Zero(), kernel=gpx.kernels.RBF()
+    )
+    posterior = (prior * likelihood).condition(gpx.Dataset(X=x, y=jnp.sin(x)))
+    np.testing.assert_allclose(posterior(x).mean, jnp.sin(x).squeeze(), atol=1e-4)
+
+    studentt = StudentT(scale=paramax.non_trainable(jnp.asarray(0.5)))
+    assert val(studentt.scale) == 0.5
+
+
 class TestMultiOutputGaussian:
     def test_init_scalar_noise(self):
         """Scalar obs_stddev broadcasts to [P] vector."""
