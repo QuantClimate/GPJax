@@ -283,15 +283,17 @@ class AbstractHeteroscedasticLikelihood(AbstractLikelihood):
     ):
         if isinstance(noise_transform, AbstractNoiseTransform):
             self.noise_transform = noise_transform
-        else:
-            transform_name = getattr(noise_transform, "__name__", "")
-            if noise_transform is not jnp.exp and transform_name != "exp":
-                raise TypeError(
-                    "noise_transform must be an AbstractNoiseTransform or jnp.exp, "
-                    f"not {noise_transform!r}. For a different transform, subclass "
-                    "AbstractNoiseTransform and implement __call__ and moments."
-                )
+        elif noise_transform is jnp.exp or noise_transform is np.exp:
             self.noise_transform = LogNormalTransform()
+        elif noise_transform is jnn.softplus:
+            self.noise_transform = SoftplusTransform()
+        else:
+            raise TypeError(
+                "noise_transform must be an AbstractNoiseTransform, jnp.exp or "
+                f"jax.nn.softplus, not {noise_transform!r}. For a different "
+                "transform, subclass AbstractNoiseTransform and implement "
+                "__call__ and moments."
+            )
 
         super().__init__(integrator=integrator)
 
@@ -433,18 +435,18 @@ class MultiOutputGaussian(Gaussian):
     Args:
         num_outputs: Number of output dimensions (P).
         obs_stddev: Per-output noise standard deviation. Scalar broadcasts to [P].
+            A parameter wrapper, for example ``paramax.non_trainable(...)``, is
+            kept as it is.
     """
 
     def __init__(
         self,
         num_outputs: int,
-        obs_stddev: float | Float[Array, " P"] = 1.0,
+        obs_stddev: float | Float[Array, " P"] | AbstractUnwrappable = 1.0,
     ):
         if isinstance(obs_stddev, (int, float)):
             obs_stddev = jnp.full(num_outputs, float(obs_stddev))
-        super().__init__(
-            obs_stddev=NonNegativeReal(jnp.asarray(obs_stddev)),
-        )
+        super().__init__(obs_stddev=obs_stddev)
         self.num_outputs = num_outputs
 
     def noise_vector(self, n: int) -> Float[Array, " NP"]:

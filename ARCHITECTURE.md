@@ -68,7 +68,7 @@ Four optimisers: `fit()` (Optax gradient descent with scan), `fit_scipy()` (SciP
 
 ## Variational inference (`gpjax/variational_families.py`)
 
-`VariationalGaussian`, `WhitenedVariationalGaussian`, `DualVariationalGaussian`, `CollapsedVariationalGaussian`, `GraphVariationalGaussian`, `HeteroscedasticVariationalFamily`. All inherit from `AbstractVariationalFamily` and implement `predict()` + `prior_kl()`.
+`VariationalGaussian`, `WhitenedVariationalGaussian`, `DualVariationalGaussian`, `CollapsedVariationalGaussian`, `GraphVariationalGaussian`, `HeteroscedasticVariationalFamily`. All inherit from `AbstractVariationalFamily`, which gives `predict()`, and implement `condition()` + `prior_kl()`.
 
 ## NumPyro integration
 

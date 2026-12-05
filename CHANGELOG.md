@@ -52,15 +52,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`CollapsedVariationalGaussian` refuses more than one target column or
   noise value.** `condition` and `collapsed_elbo` raise `ValueError`; before,
   they returned a wrong bound.
-- **A `noise_transform` callable that is not `jnp.exp` raises `TypeError`** in
-  `HeteroscedasticGaussian` and `HeteroscedasticGEV`. Before, it was replaced
-  by `SoftplusTransform` with no warning. For a custom transform, subclass
-  `AbstractNoiseTransform`.
+- **A `noise_transform` callable that is not `jnp.exp` or `jax.nn.softplus`
+  raises `TypeError`** in `HeteroscedasticGaussian` and `HeteroscedasticGEV`.
+  Before, it was replaced by `SoftplusTransform` with no warning, and a
+  function with the name `exp` was replaced by `LogNormalTransform`. For a
+  custom transform, subclass `AbstractNoiseTransform`.
 - **`PositiveReal` and `NonNegativeReal` raise `ValueError` for a value that is
   not above 0.** Softplus stores 0 as -inf, where the gradient is 0, so such a
   parameter never trained, and a negative value gave NaN. To hold a fixed
-  zero, use `paramax.non_trainable(jnp.asarray(0.0))`; `Gaussian` and
-  `StudentT` now keep any parameter wrapper that you give them.
+  zero, use `paramax.non_trainable(jnp.asarray(0.0))`; `Gaussian`,
+  `MultiOutputGaussian`, `StudentT` and the `order_variances` of
+  `OrthogonalAdditiveKernel` now keep any parameter wrapper that you give
+  them.
   `NonNegativeReal` is now a subclass of `PositiveReal`.
 - **OILMM trains from both of its starts.** The latent noise variance starts
   at 1e-2, not 0; before, `fit` left it at 0 and `fit_scipy` stopped at

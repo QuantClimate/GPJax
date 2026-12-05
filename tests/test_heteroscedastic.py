@@ -111,8 +111,15 @@ def test_likelihood_callable_compatibility(noise_prior):
     lik_exp = HeteroscedasticGaussian(noise_transform=jnp.exp)
     assert isinstance(lik_exp.noise_transform, LogNormalTransform)
 
-    # A different callable has no moments, so the likelihood must not replace it.
-    for custom_transform in (jnp.square, lambda g: jnp.exp(g)):
+    lik_softplus = HeteroscedasticGaussian(noise_transform=jax.nn.softplus)
+    assert isinstance(lik_softplus.noise_transform, SoftplusTransform)
+
+    def exp(g):
+        return jnp.exp(g) + 1e-3
+
+    # A different callable has no moments, so the likelihood must not replace it,
+    # also when its name is `exp`.
+    for custom_transform in (jnp.square, lambda g: jnp.exp(g), exp):
         with pytest.raises(TypeError, match="subclass AbstractNoiseTransform"):
             HeteroscedasticGaussian(noise_transform=custom_transform)
 
@@ -770,3 +777,17 @@ def test_heteroscedastic_predict_makes_no_dense_covariance(prior, noise_prior):
 
     # predict gives 7 variances, so it must not make a 7 x 7 matrix.
     assert "[7,7]" not in str(jax.make_jaxpr(family.predict)(test_inputs))
+
+
+def test_a_rebuilt_family_holds_only_its_two_families(prior, noise_prior):
+    model = HeteroscedasticModel(
+        prior=prior, likelihood=HeteroscedasticGaussian(), noise_prior=noise_prior
+    )
+    family = HeteroscedasticVariationalFamily(
+        model=model, inducing_inputs=jnp.linspace(0.0, 1.0, 3)[:, None]
+    )
+
+    rebuilt = jax.tree.map(lambda leaf: leaf, family)
+
+    # `model` is a property and not a field, so JAX rebuilds only the two families.
+    assert set(vars(rebuilt)) == {"signal_variational", "noise_variational"}

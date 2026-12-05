@@ -965,6 +965,10 @@ class HeteroscedasticVariationalFamily(AbstractVariationalFamily[HL]):
     noise prior, and :attr:`model` makes the heteroscedastic model from them.
     """
 
+    # shortcut: this ClassVar annotation removes the dataclass field `model` that
+    # the base class declares, so that the property below is not a field. Make the
+    # base's `model` an `eqx.AbstractVar` at the next major release.
+    model: tp.ClassVar[property]
     signal_variational: tp.Any
     noise_variational: tp.Any
 

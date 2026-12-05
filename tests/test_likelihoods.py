@@ -168,6 +168,11 @@ def test_likelihoods_keep_a_parameter_of_the_user():
     studentt = StudentT(scale=paramax.non_trainable(jnp.asarray(0.5)))
     assert val(studentt.scale) == 0.5
 
+    multi_output = gpx.likelihoods.MultiOutputGaussian(
+        2, obs_stddev=paramax.non_trainable(jnp.asarray([0.0, 0.1]))
+    )
+    np.testing.assert_allclose(val(multi_output.obs_stddev), [0.0, 0.1])
+
 
 class TestMultiOutputGaussian:
     def test_init_scalar_noise(self):
