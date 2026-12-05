@@ -1010,7 +1010,12 @@ class HeteroscedasticPrediction(tp.NamedTuple):
 
 
 class HeteroscedasticVariationalFamily(AbstractVariationalFamily[HL]):
-    r"""Variational family for two independent latent processes f and g."""
+    r"""Variational family for two independent latent processes f and g.
+
+    Each trainable value has one pytree path. :attr:`signal_variational` holds
+    the signal prior and the likelihood, :attr:`noise_variational` holds the
+    noise prior, and :attr:`model` makes the heteroscedastic model from them.
+    """
 
     signal_variational: tp.Any
     noise_variational: tp.Any
@@ -1027,16 +1032,17 @@ class HeteroscedasticVariationalFamily(AbstractVariationalFamily[HL]):
         signal_init: VariationalGaussianInit | None = None,
         noise_init: VariationalGaussianInit | None = None,
     ):
+        signal_model = JointModel(prior=model.prior, likelihood=model.likelihood)
         if signal_init is not None:
             self.signal_variational = VariationalGaussian(
-                model=model,
+                model=signal_model,
                 inducing_inputs=signal_init.inducing_inputs,
                 variational_mean=signal_init.variational_mean,
                 variational_root_covariance=signal_init.variational_root_covariance,
             )
         elif inducing_inputs is not None:
             self.signal_variational = VariationalGaussian(
-                model=model,
+                model=signal_model,
                 inducing_inputs=inducing_inputs,
                 variational_mean=variational_mean_f,
                 variational_root_covariance=variational_root_covariance_f,
@@ -1045,7 +1051,7 @@ class HeteroscedasticVariationalFamily(AbstractVariationalFamily[HL]):
             raise ValueError("Either signal_init or inducing_inputs must be provided.")
 
         if noise_init is not None:
-            self.noise_variational = VariationalGaussian(
+            noise_variational = VariationalGaussian(
                 model=model.noise_model,
                 inducing_inputs=noise_init.inducing_inputs,
                 variational_mean=noise_init.variational_mean,
@@ -1063,13 +1069,30 @@ class HeteroscedasticVariationalFamily(AbstractVariationalFamily[HL]):
                     "Could not determine inducing inputs for noise process."
                 )
 
-            self.noise_variational = VariationalGaussian(
+            noise_variational = VariationalGaussian(
                 model=model.noise_model,
                 inducing_inputs=noise_inducing,
                 variational_mean=variational_mean_g,
                 variational_root_covariance=variational_root_covariance_g,
             )
-        super().__init__(model)
+        # The likelihood has its one home in the signal family.
+        self.noise_variational = eqx.tree_at(
+            lambda q: q.model.likelihood, noise_variational, None
+        )
+
+    @property
+    def model(self) -> HeteroscedasticModel:
+        r"""The heteroscedastic model, made from the two component families.
+
+        The family stores no copy of the model, so after a fit this model
+        holds the trained priors and likelihood.
+        """
+        signal_model = self.signal_variational.model
+        return HeteroscedasticModel(
+            prior=signal_model.prior,
+            likelihood=signal_model.likelihood,
+            noise_prior=self.noise_variational.model.prior,
+        )
 
     def prior_kl(self) -> ScalarFloat:
         return self.signal_variational.prior_kl() + self.noise_variational.prior_kl()

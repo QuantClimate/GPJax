@@ -727,3 +727,33 @@ def test_heteroscedastic_gev_recovery_with_whitened_families(shape):
     assert abs(float(val(fitted.likelihood.shape)) - shape) < 0.15
     assert float(rmse_location) < 0.4
     assert float(rmse_log_scale) < 0.2
+
+
+def test_after_a_fit_the_model_of_the_family_holds_the_trained_priors(
+    prior, noise_prior, dataset
+):
+    model = HeteroscedasticModel(
+        prior=prior, likelihood=HeteroscedasticGaussian(), noise_prior=noise_prior
+    )
+    family = HeteroscedasticVariationalFamily(
+        model=model, inducing_inputs=dataset.X[::2]
+    )
+    # The test checks where the trained values are, not the fit, so few steps do.
+    fitted, _ = gpx.fit(
+        model=family,
+        objective=lambda q, d: -heteroscedastic_elbo(q, d),
+        train_data=dataset,
+        optim=ox.adam(0.05),
+        num_iters=5,
+        verbose=False,
+    )
+
+    def lengthscale(prior):
+        return val(prior.kernel.lengthscale)
+
+    signal = lengthscale(fitted.model.prior)
+    noise = lengthscale(fitted.model.noise_prior)
+    assert signal == lengthscale(fitted.signal_variational.model.prior)
+    assert noise == lengthscale(fitted.noise_variational.model.prior)
+    assert signal != lengthscale(prior)
+    assert noise != lengthscale(noise_prior)
