@@ -757,3 +757,16 @@ def test_after_a_fit_the_model_of_the_family_holds_the_trained_priors(
     assert noise == lengthscale(fitted.noise_variational.model.prior)
     assert signal != lengthscale(prior)
     assert noise != lengthscale(noise_prior)
+
+
+def test_heteroscedastic_predict_makes_no_dense_covariance(prior, noise_prior):
+    model = HeteroscedasticModel(
+        prior=prior, likelihood=HeteroscedasticGaussian(), noise_prior=noise_prior
+    )
+    family = HeteroscedasticVariationalFamily(
+        model=model, inducing_inputs=jnp.linspace(0.0, 1.0, 3)[:, None]
+    )
+    test_inputs = jnp.linspace(0.0, 1.0, 7)[:, None]
+
+    # predict gives 7 variances, so it must not make a 7 x 7 matrix.
+    assert "[7,7]" not in str(jax.make_jaxpr(family.predict)(test_inputs))

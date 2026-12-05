@@ -1126,23 +1126,17 @@ class HeteroscedasticVariationalFamily(AbstractVariationalFamily[HL]):
     def predict(
         self, test_inputs: Int[Array, "N D"] | Float[Array, "N D"]
     ) -> HeteroscedasticPrediction:
-        dist_f = self.signal_variational.predict(test_inputs)
-        dist_g = self.noise_variational.predict(test_inputs)
-
-        mean_f = dist_f.mean[:, None] if dist_f.mean.ndim == 1 else dist_f.mean
-        var_f = (
-            dist_f.variance[:, None] if dist_f.variance.ndim == 1 else dist_f.variance
+        dist_f = self.signal_variational.condition(None)(
+            test_inputs, covariance="diagonal"
         )
-        mean_g = dist_g.mean[:, None] if dist_g.mean.ndim == 1 else dist_g.mean
-        var_g = (
-            dist_g.variance[:, None] if dist_g.variance.ndim == 1 else dist_g.variance
+        dist_g = self.noise_variational.condition(None)(
+            test_inputs, covariance="diagonal"
         )
-
         return HeteroscedasticPrediction(
-            mean_f=mean_f,
-            variance_f=var_f,
-            mean_g=mean_g,
-            variance_g=var_g,
+            mean_f=dist_f.mean[:, None],
+            variance_f=dist_f.variance[:, None],
+            mean_g=dist_g.mean[:, None],
+            variance_g=dist_g.variance[:, None],
         )
 
     def predict_latents(
