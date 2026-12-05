@@ -928,6 +928,27 @@ def test_heteroscedastic_family_refuses_to_condition_and_names_the_alternative()
     assert "signal_variational" in message
 
 
+@pytest.mark.parametrize(
+    ("obs_stddev", "num_columns", "match"),
+    [
+        (jnp.array(0.37), 2, "one target column"),
+        (jnp.full(_NUM_TRAIN, 0.37), 1, "one obs_stddev value"),
+    ],
+)
+def test_collapsed_family_refuses_more_than_one_column_or_noise_value(
+    obs_stddev, num_columns, match
+):
+    model = _conjugate_model().prior * gpx.likelihoods.Gaussian(obs_stddev=obs_stddev)
+    family = CollapsedVariationalGaussian(
+        model=model, inducing_inputs=_inducing_inputs()
+    )
+    data = _regression_data()
+    data = gpx.Dataset(X=data.X, y=jnp.tile(data.y, (1, num_columns)))
+
+    with pytest.raises(ValueError, match=match):
+        family.condition(data)
+
+
 # --- Conditioning with more than one latent function (Categorical) ---
 
 

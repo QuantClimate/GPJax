@@ -701,9 +701,10 @@ class CollapsedPosterior(Posterior):
     r"""The Titsias (2009) collapsed sparse posterior.
 
     Conditioning solves for the optimal variational distribution over the
-    inducing variables analytically, which requires a Gaussian likelihood and
-    the full training set. Cached at ``condition`` time: the Cholesky factor
-    of the stabilised :math:`K_{zz}`, the scaled projection
+    inducing variables analytically, which requires a Gaussian likelihood with
+    one ``obs_stddev`` value, one target column and the full training set.
+    Cached at ``condition`` time: the Cholesky factor of the stabilised
+    :math:`K_{zz}`, the scaled projection
     :math:`A = L_z^{-1} K_{zx} / \sigma`, the factor of
     :math:`B = I + AA^{\top}`, the training residual, and the prior variances
     at the training inputs. The predictive and the collapsed evidence bound
@@ -729,6 +730,16 @@ class CollapsedPosterior(Posterior):
         kernel = model.prior.kernel
         mean_function = model.prior.mean_function
         obs_stddev = val(model.likelihood.obs_stddev)
+        if train_data.y.shape[1] != 1:
+            raise ValueError(
+                "The collapsed bound requires one target column; "
+                f"got y of shape {train_data.y.shape}."
+            )
+        if jnp.size(obs_stddev) != 1:
+            raise ValueError(
+                "The collapsed bound requires one obs_stddev value; "
+                f"got shape {jnp.shape(obs_stddev)}."
+            )
         noise_var = obs_stddev**2
 
         inducing_inputs = family._fmt_inducing_inputs()
