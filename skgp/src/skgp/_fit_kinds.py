@@ -15,6 +15,8 @@ differ between them, so each question is answered here once, by the kind, instea
 of the settings at every place it comes up. `model.fit_kind` gives the kind of a model.
 """
 
+from collections.abc import Callable
+from dataclasses import dataclass
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -27,9 +29,8 @@ from skgp._text import count
 from skgp._types import OnIteration
 
 if TYPE_CHECKING:
-    from skgp._classifier import GPClassifier, SparseGPClassifier
     from skgp._model import _Model, _SparseModel
-    from skgp._regressor import GPRegressor, SparseGPRegressor
+    from skgp._regressor import GPRegressor
 
 
 class FitKind[M: _Model]:
@@ -104,13 +105,34 @@ class _Exact(FitKind["GPRegressor"]):
         )
 
 
-class _SparseRegressionOnAllRows(FitKind["SparseGPRegressor"]):
-    def description(self, model: "SparseGPRegressor") -> str:
-        return "sparse Gaussian process (fitted on all rows at once)"
+@dataclass(frozen=True, eq=False, kw_only=True, repr=False)
+class _ApproximateOnAllRows(FitKind[Any]):
+    """A fit on all rows at once that maximises an approximate marginal likelihood: of a
+    sparse model, or of a model with an inducing point at every row."""
+
+    fit_function: Callable[..., tuple[_gp.FittedGP, _how_a_fit_ended.Optimisation]]
+    """The function of `_gp` that fits, given the inducing points if `is_sparse`."""
+
+    is_sparse: bool
+    """Whether the model is sparse, so that its inducing points are chosen before the fit."""
+
+    large_data_warning: str | None = None
+    """What the `LargeDataWarning` says after the number of rows; None for a kind that never
+    warns."""
+
+    def description(self, model: Any) -> str:
+        if self.is_sparse:
+            return "sparse Gaussian process (fitted on all rows at once)"
+        return "Gaussian process (variational, with an inducing point at every row)"
+
+    def large_data_message(self, rows: int) -> str | None:
+        if self.large_data_warning is None:
+            return None
+        return f"{count(rows, 'row')} {self.large_data_warning}"
 
     def fit(
         self,
-        model: "SparseGPRegressor",
+        model: Any,
         prior: Any,
         x: np.ndarray,
         y: np.ndarray,
@@ -119,17 +141,16 @@ class _SparseRegressionOnAllRows(FitKind["SparseGPRegressor"]):
         report: Reporter,
         known_noise_variance: np.ndarray | None = None,
     ) -> tuple[_gp.FittedGP, _how_a_fit_ended.Optimisation]:
-        inducing = _start_inducing_points(model, x, report)
+        inducing = (
+            {"inducing_inputs": _start_inducing_points(model, x, report)}
+            if self.is_sparse
+            else {}
+        )
         on_iteration = _start_optimiser(
             report, "approximate marginal likelihood", iterations
         )
-        return _gp.fit_sparse_regression_on_all_rows(
-            prior,
-            x,
-            y,
-            inducing,
-            max_iterations=iterations,
-            on_iteration=on_iteration,
+        return self.fit_function(
+            prior, x, y, max_iterations=iterations, on_iteration=on_iteration, **inducing
         )
 
 
@@ -183,147 +204,43 @@ class _HeteroscedasticSparseOnMinibatches(_SparseOnMinibatches):
     optimiser = C.OPTIMISER_ON_MINIBATCHES_WITH_HETEROSCEDASTIC_NOISE
 
 
-class _ClassificationOnAllRows[M: _Model](FitKind[M]):
+class _ClassificationOnAllRows(_ApproximateOnAllRows):
     """A classifier's fit on all rows at once, by the optimiser the exact fit uses."""
 
     did_not_finish_message = staticmethod(_how_a_fit_ended.warning_for_a_classifier)
 
 
-class _Classification(_ClassificationOnAllRows["GPClassifier"]):
-    def description(self, model: "GPClassifier") -> str:
-        return "Gaussian process (variational, with an inducing point at every row)"
-
-    def large_data_message(self, rows: int) -> str:
-        return (
-            f"{count(rows, 'row')} is a lot for a GPClassifier, which gets slow and needs a lot of "
-            "memory as rows grow. Consider SparseGPClassifier, which takes the same "
-            "settings. The fit carries on."
-        )
-
-    def fit(
-        self,
-        model: "GPClassifier",
-        prior: Any,
-        x: np.ndarray,
-        y: np.ndarray,
-        *,
-        iterations: int,
-        report: Reporter,
-        known_noise_variance: np.ndarray | None = None,
-    ) -> tuple[_gp.FittedGP, _how_a_fit_ended.Optimisation]:
-        on_iteration = _start_optimiser(
-            report, "approximate marginal likelihood", iterations
-        )
-        return _gp.fit_classifier_on_all_rows(
-            prior,
-            x,
-            y,
-            max_iterations=iterations,
-            on_iteration=on_iteration,
-        )
-
-
-class _SparseClassificationOnAllRows(_ClassificationOnAllRows["SparseGPClassifier"]):
-    def description(self, model: "SparseGPClassifier") -> str:
-        return "sparse Gaussian process (fitted on all rows at once)"
-
-    def fit(
-        self,
-        model: "SparseGPClassifier",
-        prior: Any,
-        x: np.ndarray,
-        y: np.ndarray,
-        *,
-        iterations: int,
-        report: Reporter,
-        known_noise_variance: np.ndarray | None = None,
-    ) -> tuple[_gp.FittedGP, _how_a_fit_ended.Optimisation]:
-        inducing = _start_inducing_points(model, x, report)
-        on_iteration = _start_optimiser(
-            report, "approximate marginal likelihood", iterations
-        )
-        return _gp.fit_classifier_on_all_rows(
-            prior,
-            x,
-            y,
-            max_iterations=iterations,
-            on_iteration=on_iteration,
-            inducing_inputs=inducing,
-        )
-
-
-class _HeteroscedasticAtEveryRow(FitKind["GPRegressor"]):
-    """A `GPRegressor` with heteroscedastic noise, which has no exact fit: variational, with
-    an inducing point at every row for the curve and for the noise, as a `GPClassifier`."""
-
-    def description(self, model: "GPRegressor") -> str:
-        return "Gaussian process (variational, with an inducing point at every row)"
-
-    def large_data_message(self, rows: int) -> str:
-        return (
-            f"{count(rows, 'row')} is a lot for a GPRegressor with heteroscedastic noise, "
-            "which gets slow and needs a lot of memory as rows grow. Consider "
-            "SparseGPRegressor, which takes the same settings. The fit carries on."
-        )
-
-    def fit(
-        self,
-        model: "GPRegressor",
-        prior: Any,
-        x: np.ndarray,
-        y: np.ndarray,
-        *,
-        iterations: int,
-        report: Reporter,
-        known_noise_variance: np.ndarray | None = None,
-    ) -> tuple[_gp.FittedGP, _how_a_fit_ended.Optimisation]:
-        on_iteration = _start_optimiser(
-            report, "approximate marginal likelihood", iterations
-        )
-        return _gp.fit_heteroscedastic_on_all_rows(
-            prior, x, y, max_iterations=iterations, on_iteration=on_iteration
-        )
-
-
-class _HeteroscedasticSparseOnAllRows(FitKind["SparseGPRegressor"]):
-    """A `SparseGPRegressor` with heteroscedastic noise fitted on all rows at once."""
-
-    def description(self, model: "SparseGPRegressor") -> str:
-        return "sparse Gaussian process (fitted on all rows at once)"
-
-    def fit(
-        self,
-        model: "SparseGPRegressor",
-        prior: Any,
-        x: np.ndarray,
-        y: np.ndarray,
-        *,
-        iterations: int,
-        report: Reporter,
-        known_noise_variance: np.ndarray | None = None,
-    ) -> tuple[_gp.FittedGP, _how_a_fit_ended.Optimisation]:
-        inducing = _start_inducing_points(model, x, report)
-        on_iteration = _start_optimiser(
-            report, "approximate marginal likelihood", iterations
-        )
-        return _gp.fit_heteroscedastic_on_all_rows(
-            prior,
-            x,
-            y,
-            max_iterations=iterations,
-            on_iteration=on_iteration,
-            inducing_inputs=inducing,
-        )
-
-
 EXACT = _Exact()
-HETEROSCEDASTIC_AT_EVERY_ROW = _HeteroscedasticAtEveryRow()
-HETEROSCEDASTIC_SPARSE_ON_ALL_ROWS = _HeteroscedasticSparseOnAllRows()
+# A GPRegressor with heteroscedastic noise has no exact fit.
+HETEROSCEDASTIC_AT_EVERY_ROW = _ApproximateOnAllRows(
+    fit_function=_gp.fit_heteroscedastic_on_all_rows,
+    is_sparse=False,
+    large_data_warning=(
+        "is a lot for a GPRegressor with heteroscedastic noise, which gets slow and "
+        "needs a lot of memory as rows grow. Consider SparseGPRegressor, which takes the "
+        "same settings. The fit carries on."
+    ),
+)
+HETEROSCEDASTIC_SPARSE_ON_ALL_ROWS = _ApproximateOnAllRows(
+    fit_function=_gp.fit_heteroscedastic_on_all_rows, is_sparse=True
+)
 HETEROSCEDASTIC_SPARSE_ON_MINIBATCHES = _HeteroscedasticSparseOnMinibatches()
-SPARSE_REGRESSION_ON_ALL_ROWS = _SparseRegressionOnAllRows()
+SPARSE_REGRESSION_ON_ALL_ROWS = _ApproximateOnAllRows(
+    fit_function=_gp.fit_sparse_regression_on_all_rows, is_sparse=True
+)
 SPARSE_ON_MINIBATCHES = _SparseOnMinibatches()
-CLASSIFICATION = _Classification()
-SPARSE_CLASSIFICATION_ON_ALL_ROWS = _SparseClassificationOnAllRows()
+CLASSIFICATION = _ClassificationOnAllRows(
+    fit_function=_gp.fit_classifier_on_all_rows,
+    is_sparse=False,
+    large_data_warning=(
+        "is a lot for a GPClassifier, which gets slow and needs a lot of memory as rows "
+        "grow. Consider SparseGPClassifier, which takes the same settings. The fit "
+        "carries on."
+    ),
+)
+SPARSE_CLASSIFICATION_ON_ALL_ROWS = _ClassificationOnAllRows(
+    fit_function=_gp.fit_classifier_on_all_rows, is_sparse=True
+)
 
 
 def _start_inducing_points(
