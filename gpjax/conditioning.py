@@ -32,6 +32,7 @@ from typing import Literal
 import warnings
 
 import equinox as eqx
+import jax
 import jax.numpy as jnp
 import jax.random as jr
 import jax.scipy as jsp
@@ -45,7 +46,10 @@ import numpyro.distributions as npd
 from gpjax.dataset import Dataset
 from gpjax.distributions import GaussianDistribution
 from gpjax.kernels import RFF
-from gpjax.linalg.custom_operators import BlockDiag
+from gpjax.linalg.custom_operators import (
+    BlockDiag,
+    Kronecker,
+)
 from gpjax.linalg.utils import stabilised_cholesky
 from gpjax.parameters import val
 from gpjax.typing import (
@@ -159,6 +163,42 @@ def _stack_predictives(
     return GaussianDistribution(loc=loc, scale=scale)
 
 
+def _independent_outputs_predictive(
+    mean: Float[Array, "N Q"],
+    shared: GaussianDistribution,
+    *,
+    covariance: Literal["dense", "diagonal"],
+) -> GaussianDistribution:
+    r"""Join the predictives of ``Q`` independent outputs that share one covariance.
+
+    The joint mean is flattened in blocked order: index :math:`q N + n` holds
+    output :math:`q` at test input :math:`n`. The outputs are independent and
+    have the same predictive covariance :math:`\Sigma_\star`, so the joint
+    covariance is :math:`I_Q \otimes \Sigma_\star`. The dense form keeps this
+    Kronecker structure, and does not make a copy of :math:`\Sigma_\star` for
+    each output.
+
+    Args:
+        mean: The predictive mean, with one column for each output.
+        shared: The predictive of one output. Only its covariance is used.
+        covariance: Whether ``shared`` holds a dense covariance or only the
+            marginal variances.
+
+    Returns:
+        GaussianDistribution: The joint predictive over ``N * Q`` values.
+    """
+    num_outputs = mean.shape[1]
+    loc = mean.T.reshape(-1)
+    if covariance == "dense":
+        identity = lx.IdentityLinearOperator(
+            jax.ShapeDtypeStruct((num_outputs,), loc.dtype)
+        )
+        scale = Kronecker(identity, shared.scale)
+    else:
+        scale = lx.DiagonalLinearOperator(jnp.tile(shared.variance, num_outputs))
+    return GaussianDistribution(loc=loc, scale=scale)
+
+
 class Posterior(eqx.Module):
     r"""A conditioned Gaussian process, :math:`p(f \mid \mathcal{D})`.
 
@@ -215,14 +255,28 @@ class ExactPosterior(Posterior):
     and the representer weights :math:`\alpha = \Sigma^{-1}(y - m(x))`. The
     predictive moments, the evidence, LOO densities, and pathwise samples are
     all views of these two objects.
+
+    **Independent outputs.** When the training targets ``y`` have
+    :math:`Q > 1` columns, the kernel has one output and the likelihood is a
+    Gaussian with one noise variance, the :math:`Q` columns are independent
+    outputs: :math:`y_q = f_q(x) + \varepsilon_q` for
+    :math:`q = 1, \dots, Q`, where :math:`f_1, \dots, f_Q` are independent
+    draws of the one prior and every :math:`\varepsilon_q` has the same noise
+    variance. All outputs share :math:`\Sigma`, so one Cholesky factor serves
+    all :math:`Q` columns. The representer weights and the residual have one
+    column for each output, the evidence is the sum of the :math:`Q`
+    single-output evidences, and the predictive covers the :math:`N Q` values
+    in blocked order, with covariance :math:`I_Q \otimes \Sigma_\star`. Get an
+    ``(N, Q)`` array of means with ``predictive.mean.reshape(Q, N).T``. This
+    is the model that GPflow's ``GPR`` fits to a matrix ``Y``.
     """
 
     prior: tp.Any
     likelihood: tp.Any
     train_data: Dataset
     cholesky_factor: Float[Array, "NP NP"]
-    representer_weights: Float[Array, "NP 1"]
-    residual: Float[Array, "NP 1"]
+    representer_weights: Float[Array, "NP Q"]
+    residual: Float[Array, "NP Q"]
     log_marginal_likelihood: ScalarFloat
 
     def __init__(self, prior: tp.Any, likelihood: tp.Any, train_data: Dataset):
@@ -245,14 +299,16 @@ class ExactPosterior(Posterior):
 
         gram_plus_noise = kernel.gram(x).as_matrix() + jnp.diag(noise)
         factor = stabilised_cholesky(gram_plus_noise, prior.jitter)
-        residual = (y_flat - mean_flat).reshape(-1, 1)
+        # One column for each independent output; one column in all other cases.
+        residual = y_flat - mean_flat
         weights = jsp.linalg.cho_solve((factor, True), residual)
 
-        num_scalars = residual.shape[0]
+        num_scalars = residual.size
+        num_independent_outputs = residual.shape[1]
         half_logdet = jnp.sum(jnp.log(jnp.diagonal(factor)))
         evidence = (
             -0.5 * (jnp.sum(residual * weights) + num_scalars * jnp.log(2.0 * jnp.pi))
-            - half_logdet
+            - num_independent_outputs * half_logdet
         )
 
         self.prior = prior
@@ -294,19 +350,25 @@ class ExactPosterior(Posterior):
             )
             covariance = "dense"
 
-        return _assemble_predictive(
-            mean,
+        num_independent_outputs = mean.shape[1]
+        predictive = _assemble_predictive(
+            mean[:, :1],
             _prior_covariance(kernel, test_inputs, covariance),
             covariance=covariance,
             subtracted_factor=solved_cross,
             jitter=self.prior.jitter,
         )
+        if num_independent_outputs == 1:
+            return predictive
+        return _independent_outputs_predictive(mean, predictive, covariance=covariance)
 
     def loo(self) -> Float[Array, " NP"]:
         r"""Per-point leave-one-out predictive log-densities.
 
         Computed from the cached factor via Rasmussen & Williams eq. 5.12 —
-        no model is refit. Sum the result for the LOOCV objective.
+        no model is refit. Sum the result for the LOOCV objective. With
+        independent outputs, each output leaves out one value at a time, and
+        the densities of all outputs are returned in blocked order.
         """
         factor = self.cholesky_factor
         num_scalars = factor.shape[0]
@@ -318,7 +380,7 @@ class ExactPosterior(Posterior):
         loo_means = self.residual - self.representer_weights / precision_diag
         loo_vars = 1.0 / precision_diag
         loo_dist = npd.Normal(loc=loo_means, scale=jnp.sqrt(loo_vars))
-        return loo_dist.log_prob(self.residual).squeeze(-1)
+        return loo_dist.log_prob(self.residual).T.reshape(-1)
 
     def sample_approx(
         self,
@@ -347,6 +409,11 @@ class ExactPosterior(Posterior):
         if self.likelihood.num_outputs > 1:
             raise ValueError(
                 "sample_approx does not support multi-output likelihoods yet."
+            )
+        if self.residual.shape[1] > 1:
+            raise ValueError(
+                "sample_approx does not support independent outputs (training "
+                "targets with more than one column) yet."
             )
 
         freq_key, weight_key, noise_key = jr.split(key, 3)

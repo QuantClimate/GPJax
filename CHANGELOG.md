@@ -8,6 +8,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **An exact model conditions on training targets with more than one
+  column.** With a kernel that has one output and a `Gaussian` likelihood, the
+  Q columns of `y` are independent outputs. They share the kernel, the mean
+  function and the noise variance, so one Cholesky factor serves all Q
+  columns. `conjugate_mll` is the sum of the Q single-output evidences, and
+  the predictive covers the Q outputs in blocked order with covariance
+  I_Q ⊗ Σ*. This is the model of GPflow's `GPR` with a matrix `Y`, which
+  the Gaussian process baseline of ClimateBench uses. Before, such a
+  `Dataset` gave a shape error.
+  - `ExactPosterior.loo` returns the densities of all outputs in blocked
+    order. `ExactPosterior.sample_approx` refuses independent outputs.
+  - `lineax.diagonal` works on GPJax's `Kronecker` operator without forming
+    the dense matrix.
+- **A reproduction of the ClimateBench Gaussian process baseline for
+  near-surface air temperature**, in `reproductions/climatebench/`. It
+  prepares the data, fits the model, predicts and computes the benchmark's
+  scores. The data (Zenodo, 0.9 GB) is not in the repository.
+
 ### Changed
 
 - **GPJax builds with `uv_build`.** `pyproject.toml` holds the version, and

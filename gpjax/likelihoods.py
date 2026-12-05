@@ -423,9 +423,14 @@ class Gaussian(AbstractLikelihood):
         return jnp.full(n, jnp.square(val(self.obs_stddev)))
 
     def prepare_targets(
-        self, y: Float[Array, "N 1"], mx: Float[Array, "N 1"]
-    ) -> tuple[Float[Array, "N 1"], Float[Array, "N 1"]]:
-        """Return targets and mean in the format expected by the unified predict/MLL path."""
+        self, y: Float[Array, "N Q"], mx: Float[Array, "N 1"]
+    ) -> tuple[Float[Array, "N Q"], Float[Array, "N 1"]]:
+        """Return targets and mean in the format expected by the unified predict/MLL path.
+
+        Targets with ``Q > 1`` columns are independent outputs that share the
+        kernel, the mean function and the noise variance; see
+        :class:`~gpjax.conditioning.ExactPosterior`.
+        """
         return y, mx
 
 

@@ -165,3 +165,6 @@ reports/
 .asv/
 .asv-results/
 .scratch/
+# Data and predictions of the reproductions (never committed)
+reproductions/**/*.nc
+reproductions/**/*.tar.gz
