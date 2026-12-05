@@ -38,11 +38,3 @@ class DiagonalKernelComputation(AbstractKernelComputation):
             lx.DiagonalLinearOperator(vmap(lambda x: kernel(x, x))(x)),
             lx.positive_semidefinite_tag,
         )
-
-    def _cross_covariance(
-        self, kernel: Kernel, x: Float[Array, "N D"], y: Float[Array, "M D"]
-    ) -> Float[Array, "N M"]:
-        # TODO: This is currently a dense implementation.
-        # We should implement a sparse LinearOperator for non-square cross-covariance matrices.
-        cross_cov = vmap(lambda x: vmap(lambda y: kernel(x, y))(y))(x)
-        return cross_cov

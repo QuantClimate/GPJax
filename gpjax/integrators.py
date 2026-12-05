@@ -277,8 +277,18 @@ class AnalyticalGaussianIntegrator(AbstractIntegrator):
 
         Returns:
             Float[Array, 'N']: The expected log likelihood.
+
+        Raises:
+            ValueError: If ``obs_stddev`` has more than one value and not one
+                value for each column of ``y``.
         """
         obs_stddev = val(likelihood.obs_stddev).squeeze()
+        if obs_stddev.size > 1 and obs_stddev.size != y.shape[1]:
+            raise ValueError(
+                "AnalyticalGaussianIntegrator needs one obs_stddev, or one for each "
+                f"column of y ({y.shape[1]}); got {obs_stddev.size} values. Only "
+                "the exact posterior supports one noise value for each data row."
+            )
         sq_error = jnp.square(y - mean)
         log2pi = jnp.log(2.0 * jnp.pi)
         expectation = jnp.sum(

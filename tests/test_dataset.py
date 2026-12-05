@@ -235,3 +235,19 @@ def test_get_batch_stamps_n_total():
     # Batching a batch preserves the original full size.
     rebatch = get_batch(batch, batch_size=2, key=jr.key(1))
     assert rebatch.n_total == 25
+
+
+def test_vmap_can_return_a_dataset():
+    import jax
+
+    x = jnp.linspace(0.0, 1.0, 5).reshape(-1, 1)
+    targets = jnp.ones((3, 5, 1))
+
+    batched = jax.vmap(lambda y: Dataset(X=x, y=y))(targets)
+
+    assert batched.X.shape == (3, 5, 1)
+    assert batched.y.shape == (3, 5, 1)
+
+
+def test_repr_of_a_dataset_without_inputs():
+    assert repr(Dataset(y=jnp.ones((4, 1)))) == "Dataset(Number of observations: 4)"

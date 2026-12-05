@@ -67,7 +67,7 @@ def _compute_latent_dist(
 
 
 @pytest.mark.parametrize("n", [1, 2, 10, 3])
-@pytest.mark.parametrize("obs_stddev", [0.1, 0.5, 1.0, 0.0])
+@pytest.mark.parametrize("obs_stddev", [0.1, 0.5, 1.0])
 def test_gaussian_likelihood(n: int, obs_stddev: float):
     x = jnp.linspace(-3.0, 3.0).reshape(-1, 1)
     likelihood = Gaussian(obs_stddev=obs_stddev)
@@ -153,6 +153,27 @@ def test_studentt_likelihood_scale():
     assert jnp.allclose(dist.scale, 0.5)
 
 
+def test_likelihoods_keep_a_parameter_of_the_user():
+    # float64 only: Dataset refuses float32 inputs with a warning.
+    likelihood = Gaussian(obs_stddev=paramax.non_trainable(jnp.asarray(0.0)))
+    assert val(likelihood.obs_stddev) == 0.0
+
+    x = jnp.linspace(-1.0, 1.0, 5).reshape(-1, 1)
+    prior = gpx.gps.Prior(
+        mean_function=gpx.mean_functions.Zero(), kernel=gpx.kernels.RBF()
+    )
+    posterior = (prior * likelihood).condition(gpx.Dataset(X=x, y=jnp.sin(x)))
+    np.testing.assert_allclose(posterior(x).mean, jnp.sin(x).squeeze(), atol=1e-4)
+
+    studentt = StudentT(scale=paramax.non_trainable(jnp.asarray(0.5)))
+    assert val(studentt.scale) == 0.5
+
+    multi_output = gpx.likelihoods.MultiOutputGaussian(
+        2, obs_stddev=paramax.non_trainable(jnp.asarray([0.0, 0.1]))
+    )
+    np.testing.assert_allclose(val(multi_output.obs_stddev), [0.0, 0.1])
+
+
 class TestMultiOutputGaussian:
     def test_init_scalar_noise(self):
         """Scalar obs_stddev broadcasts to [P] vector."""
@@ -195,6 +216,22 @@ class TestMultiOutputGaussian:
 
         lik = MultiOutputGaussian(num_outputs=2)
         assert isinstance(lik, Gaussian)
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+@pytest.mark.parametrize("dense", [True, False])
+def test_multi_output_gaussian_predict_adds_the_noise_of_each_output(dense, dtype):
+    obs_stddev = jnp.array([0.1, 1.0], dtype=dtype)
+    likelihood = gpx.likelihoods.MultiOutputGaussian(2, obs_stddev=obs_stddev)
+    latent_variance = jnp.arange(1.0, 7.0, dtype=dtype)
+    scale = (
+        lx.MatrixLinearOperator(jnp.diag(latent_variance))
+        if dense
+        else lx.DiagonalLinearOperator(latent_variance)
+    )
+    predictive = likelihood.predict(GaussianDistribution(jnp.zeros(6, dtype), scale))
+    noise = jnp.array([0.01, 0.01, 0.01, 1.0, 1.0, 1.0], dtype=dtype)
+    np.testing.assert_allclose(predictive.variance, latent_variance + noise, rtol=1e-5)
 
 
 def _gaussian(mean, cov):

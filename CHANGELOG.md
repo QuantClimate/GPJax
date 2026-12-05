@@ -58,6 +58,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     gives no warning.
   - The history of `fit_scipy` stops at the returned iterate.
   - The final loss of `fit_lbfgs` is the objective of the returned iterate.
+- **`GaussianDistribution` keeps its mean and covariance through `jax.jit` and
+  `jax.vmap`.** Before, a jitted function that returned a prediction gave an
+  object with no `loc` and no `scale`.
+- **One noise value for each data row, `Gaussian(obs_stddev=<vector>)`, is
+  correct outside the exact fit.** `ExactPosterior.sample_approx` draws the
+  noise from `likelihood.noise_vector`, so the samples have the correct shape
+  and spread. `AnalyticalGaussianIntegrator` raises `ValueError` for such a
+  vector; before, it returned wrong expected log-likelihoods.
+- **`CollapsedVariationalGaussian` refuses more than one target column or
+  noise value.** `condition` and `collapsed_elbo` raise `ValueError`; before,
+  they returned a wrong bound.
+- **A `noise_transform` callable that is not `jnp.exp` or `jax.nn.softplus`
+  raises `TypeError`** in `HeteroscedasticGaussian` and `HeteroscedasticGEV`.
+  Before, it was replaced by `SoftplusTransform` with no warning, and a
+  function with the name `exp` was replaced by `LogNormalTransform`. For a
+  custom transform, subclass `AbstractNoiseTransform`.
+- **`PositiveReal` and `NonNegativeReal` raise `ValueError` for a value that is
+  not above 0.** Softplus stores 0 as -inf, where the gradient is 0, so such a
+  parameter never trained, and a negative value gave NaN. To hold a fixed
+  zero, use `paramax.non_trainable(jnp.asarray(0.0))`; `Gaussian`,
+  `MultiOutputGaussian`, `StudentT` and the `order_variances` of
+  `OrthogonalAdditiveKernel` now keep any parameter wrapper that you give
+  them.
+  `NonNegativeReal` is now a subclass of `PositiveReal`.
+- **OILMM trains from both of its starts.** The latent noise variance starts
+  at 1e-2, not 0; before, `fit` left it at 0 and `fit_scipy` stopped at
+  iteration 0. `OrthogonalMixingMatrix.U` is the Q factor of a QR
+  decomposition, not the polar factor of an SVD, because the SVD gradient was
+  NaN or wrong at the start that `create_oilmm_from_data` gives. For a random
+  start, `U` is a different orthonormal matrix than before.
+- **`gpx.fit` works on `RationalQuadratic`, `Polynomial`, `GraphKernel`, `RFF`
+  and `GraphVariationalGaussian`.** `RationalQuadratic.alpha` is a
+  `PositiveReal` and `Polynomial.shift` a `NonNegativeReal`, so each optimiser
+  trains them; before, they stayed at their start values. The optimisers
+  train only floating-point arrays. For a shift of 0, pass
+  `paramax.non_trainable(jnp.array(0.0))`.
+- **`RFF` follows a change of the lengthscale of its base kernel.** Before, the
+  Gram matrix stayed at the start lengthscale. `RFF.frequencies` and the
+  `frequencies` argument now hold the spectral draws at lengthscale 1. If you
+  pass frequencies that you sampled at lengthscale ℓ, multiply them by ℓ.
+- **Multi-output predictions.** `MultiOutputGaussian.predict` adds the noise
+  variance of each output; before, it raised an error. `Prior.predict` with a
+  multi-output kernel returns one mean value for each output and input.
+- **`Dataset` does not run its checks when JAX rebuilds it.** A `jax.vmap` or
+  `jax.lax.scan` can now return a `Dataset`, for example through
+  `model.condition`. `repr` of a `Dataset` with no inputs no longer raises.
+- **`from_xarray` raises `TypeError` for a `timedelta64` input or target.**
+  Before, it read such a column as float nanoseconds and kept a missing value
+  as -9.2e18. Convert the column to numbers in the unit that you want.
+- **Dense state-space prediction uses O(M² d) memory, not O(M² d²).** For 300
+  test points and a state of dimension 39, peak memory falls from 4.8 GB to
+  0.7 GB. `Bernoulli.predict` and `HeteroscedasticGaussian.predict` read the
+  marginal variances without an N × N matrix.
+- **After a fit, `HeteroscedasticVariationalFamily.model` holds the trained
+  priors and likelihood.** Before, it kept the start values. The family now
+  stores each trainable value one time: `signal_variational` holds the signal
+  prior and the likelihood, and `noise_variational` holds the noise prior.
+  Thus `signal_variational.model` is a `JointModel`, and
+  `noise_variational.model.likelihood` is `None`.
+  `HeteroscedasticVariationalFamily.predict` and `heteroscedastic_elbo`
+  calculate only the predictive variances, not two N × N covariances.
 
 ## [1.3.0] — 2026-11-25
 
