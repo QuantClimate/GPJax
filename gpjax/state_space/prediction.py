@@ -364,7 +364,7 @@ def predict_filtered(posterior, train_data, test_inputs, *, observation_mask=Non
     ) = _merge_grids(train_times, test_times, centred_targets, observation_mask)
     sorted_time_steps = jnp.concatenate([jnp.zeros(1), jnp.diff(sorted_times)])
 
-    (means_updated, Ls_updated, _means_predicted, _Ls_predicted), _ = (
+    (means_updated, Ls_updated, _means_predicted), _ = (
         _sqrt_filter_forward(
             sde,
             sorted_targets,
