@@ -189,6 +189,15 @@ def test_non_numeric_input_is_rejected(field):
         from_xarray(field, target="t2m", inputs=["station"])
 
 
+def test_timedelta_input_is_rejected():
+    # A forecast lead time, as cfgrib opens it for ECMWF data.
+    step = np.array([6, 12], dtype="timedelta64[h]").astype("timedelta64[ns]")
+    dataset = xr.Dataset({"t2m": (("step",), [1.0, 2.0])}, coords={"step": step})
+
+    with pytest.raises(TypeError, match="'step'.*timedelta64"):
+        from_xarray(dataset, target="t2m", inputs=["step"])
+
+
 def test_inputs_for_the_training_grid_reproduces_training_inputs(field):
     inputs = ["time", "lat", "elevation"]
     data, spec = from_xarray(field, target="t2m", inputs=inputs)
@@ -388,6 +397,7 @@ def test_an_all_nat_datetime_input_raises_clearly(field):
     "values",
     [
         np.array(["2020-01-01", "2020-01-02"], dtype="datetime64[ns]"),
+        np.array([6, 12], dtype="timedelta64[h]"),
         np.array(["warm", "cold"]),
     ],
 )
