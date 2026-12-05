@@ -479,7 +479,7 @@ class HeteroscedasticGaussian(AbstractHeteroscedasticLikelihood):
 
         n_data = dist.event_shape[0]
         noise_mean = noise_dist.mean
-        noise_variance = jnp.diag(noise_dist.covariance_matrix)
+        noise_variance = noise_dist.variance
         noise_stats = self.noise_statistics(
             noise_mean[..., None], noise_variance[..., None]
         )
@@ -585,7 +585,7 @@ class Bernoulli(AbstractLikelihood):
         Returns:
             npd.Bernoulli: The pointwise predictive distribution.
         """
-        variance = jnp.diag(dist.covariance_matrix)
+        variance = dist.variance
         mean = dist.mean.ravel()
         return self.link_function(mean / jnp.sqrt(1.0 + variance))
 
