@@ -1230,3 +1230,166 @@ def test_whitened_family_rejects_moments_of_the_wrong_shape(
             variational_mean=jnp.zeros(mean_shape),
             variational_root_covariance=jnp.eye(3) * jnp.ones(root_shape),
         )
+
+
+def test_variational_default_init_skips_dense_eye_and_inverse(monkeypatch):
+    """Default root covariance uses LowerTriangular.identity without dense allocation."""
+    import gpjax.parameters as params_mod
+
+    def fail(*args, **kwargs):
+        raise AssertionError("dense eye or inverse must not be called on default init")
+
+    gaussian_model = zero_mean_rbf_prior() * gpx.likelihoods.Gaussian()
+    categorical_model = _three_class_model()
+    z = jnp.linspace(-1.0, 1.0, 4).reshape(-1, 1)
+
+    graph = nx.path_graph(5)
+    laplacian = nx.laplacian_matrix(graph).toarray().astype(jnp.float64)
+    graph_model = (
+        gpx.gps.Prior(
+            mean_function=gpx.mean_functions.Zero(),
+            kernel=gpx.kernels.GraphKernel(laplacian=laplacian),
+        )
+        * gpx.likelihoods.Gaussian()
+    )
+    z_graph = jnp.arange(4).reshape(-1, 1)
+
+    hetero_model = gpx.gps.HeteroscedasticModel(
+        prior=zero_mean_rbf_prior(),
+        likelihood=gpx.likelihoods.HeteroscedasticGaussian(),
+        noise_prior=zero_mean_rbf_prior(),
+    )
+
+    with monkeypatch.context() as mp:
+        mp.setattr(type(params_mod._dtype_preserving_lower_cholesky), "_inverse", fail)
+        mp.setattr(gpjax.variational_families.jnp, "eye", fail)
+
+        vg = VariationalGaussian(model=gaussian_model, inducing_inputs=z)
+        wvg1 = WhitenedVariationalGaussian(model=gaussian_model, inducing_inputs=z)
+        wvg3 = WhitenedVariationalGaussian(model=categorical_model, inducing_inputs=z)
+        gvg = GraphVariationalGaussian(model=graph_model, inducing_inputs=z_graph)
+        hvg = gpx.variational_families.HeteroscedasticVariationalFamily(
+            model=hetero_model, inducing_inputs=z
+        )
+
+    expected_eye = jnp.eye(4)
+    assert jnp.allclose(val(vg.variational_root_covariance), expected_eye)
+    assert jnp.allclose(val(wvg1.variational_root_covariance), expected_eye)
+    assert jnp.allclose(
+        val(wvg3.variational_root_covariance), jnp.stack([expected_eye] * 3)
+    )
+    assert jnp.allclose(val(gvg.variational_root_covariance), expected_eye)
+    assert jnp.allclose(
+        val(hvg.signal_variational.variational_root_covariance), expected_eye
+    )
+    assert jnp.allclose(
+        val(hvg.noise_variational.variational_root_covariance), expected_eye
+    )
+
+
+def test_variational_accepts_packed_lower_triangular_without_unwrapping(monkeypatch):
+    """Restoring a family from LowerTriangular.from_packed never densifies in __init__."""
+    import gpjax.parameters as params_mod
+    import paramax
+
+    model = zero_mean_rbf_prior() * gpx.likelihoods.Gaussian()
+    cat_model = _three_class_model()
+    z = jnp.linspace(-1.0, 1.0, 4).reshape(-1, 1)
+    mean = jnp.array([[0.1], [-0.2], [0.3], [0.0]])
+
+    raw = jr.normal(jr.key(41), (4, 4))
+    L = jnp.tril(raw, k=-1) + jnp.diag(jnp.abs(jnp.diag(raw)) + 0.5)
+    dense_ref = VariationalGaussian(
+        model=model,
+        inducing_inputs=z,
+        variational_mean=mean,
+        variational_root_covariance=L,
+    )
+    saved_flat = dense_ref.variational_root_covariance._flat
+
+    L_cat = jnp.stack([L, 0.8 * L, 1.2 * L])
+    cat_ref = WhitenedVariationalGaussian(
+        model=cat_model,
+        inducing_inputs=z,
+        variational_mean=jnp.repeat(mean, 3, axis=1),
+        variational_root_covariance=L_cat,
+    )
+    saved_cat_flat = cat_ref.variational_root_covariance._flat
+
+    def fail(*args, **kwargs):
+        raise AssertionError("dense inverse or unwrap must not be called")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(type(params_mod._dtype_preserving_lower_cholesky), "_inverse", fail)
+        mp.setattr(LowerTriangular, "unwrap", fail)
+
+        restored = VariationalGaussian(
+            model=model,
+            inducing_inputs=z,
+            variational_mean=Real(mean),
+            variational_root_covariance=LowerTriangular.from_packed(saved_flat),
+        )
+        restored_frozen = VariationalGaussian(
+            model=model,
+            inducing_inputs=z,
+            variational_mean=mean,
+            variational_root_covariance=paramax.non_trainable(
+                LowerTriangular.from_packed(saved_flat)
+            ),
+        )
+        restored_cat = WhitenedVariationalGaussian(
+            model=cat_model,
+            inducing_inputs=z,
+            variational_mean=jnp.repeat(mean, 3, axis=1),
+            variational_root_covariance=LowerTriangular.from_packed(saved_cat_flat),
+        )
+        hetero_model = gpx.gps.HeteroscedasticModel(
+            prior=zero_mean_rbf_prior(),
+            likelihood=gpx.likelihoods.HeteroscedasticGaussian(),
+            noise_prior=zero_mean_rbf_prior(),
+        )
+        restored_hetero = gpx.variational_families.HeteroscedasticVariationalFamily(
+            model=hetero_model,
+            signal_init=gpx.variational_families.VariationalGaussianInit(
+                inducing_inputs=z,
+                variational_mean=mean,
+                variational_root_covariance=LowerTriangular.from_packed(saved_flat),
+            ),
+            noise_init=gpx.variational_families.VariationalGaussianInit(
+                inducing_inputs=z,
+                variational_mean=mean,
+                variational_root_covariance=LowerTriangular.from_packed(saved_flat),
+            ),
+        )
+
+        # Wrong-shape LowerTriangular still raises ValueError without unwrapping.
+        with pytest.raises(ValueError, match="variational_root_covariance"):
+            VariationalGaussian(
+                model=model,
+                inducing_inputs=z,
+                variational_root_covariance=LowerTriangular.identity(5),
+            )
+        with pytest.raises(ValueError, match="variational_root_covariance"):
+            WhitenedVariationalGaussian(
+                model=cat_model,
+                inducing_inputs=z,
+                variational_root_covariance=LowerTriangular.identity(4),
+            )
+
+    assert jnp.array_equal(restored.variational_root_covariance._flat, saved_flat)
+    assert jnp.array_equal(
+        restored_hetero.signal_variational.variational_root_covariance._flat, saved_flat
+    )
+    assert jnp.array_equal(
+        restored_hetero.noise_variational.variational_root_covariance._flat, saved_flat
+    )
+    assert jnp.allclose(restored.prior_kl(), dense_ref.prior_kl())
+    assert jnp.allclose(restored_frozen.prior_kl(), dense_ref.prior_kl())
+    assert jnp.allclose(restored_cat.prior_kl(), cat_ref.prior_kl())
+
+    grads_restored = eqx.filter_grad(lambda q: q.prior_kl())(restored)
+    grads_ref = eqx.filter_grad(lambda q: q.prior_kl())(dense_ref)
+    assert jnp.allclose(
+        grads_restored.variational_root_covariance._flat,
+        grads_ref.variational_root_covariance._flat,
+    )
