@@ -153,11 +153,11 @@ def _check_precision(X: Num[Array, "..."] | None, y: Num[Array, "..."] | None) -
         if array is None:
             continue
         # JAX uses a float64 NumPy array as float32 when `jax_enable_x64` is off.
-        used = jax.dtypes.canonicalize_dtype(array.dtype)
-        if used != jnp.float64:
+        jax_dtype = jax.dtypes.canonicalize_dtype(array.dtype)
+        if jax_dtype != jnp.float64:
             warnings.warn(
-                f"{name} is not of type float64. Got {name}.dtype={array.dtype}, "
-                f"which JAX uses as {used}. This may lead to numerical instability.",
+                f"{name} is not of type float64. Got {name}.dtype={array.dtype}, which "
+                f"JAX uses as {jax_dtype}. This may lead to numerical instability.",
                 stacklevel=2,
             )
 

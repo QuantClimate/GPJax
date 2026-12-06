@@ -76,4 +76,4 @@ Parameter constraints and bijections come from `numpyro.distributions` (`biject_
 
 ## Dataset (`gpjax/dataset.py`)
 
-`Dataset` is a `@dataclass(slots=True)` registered as a JAX pytree. Requires 2D arrays: `X` shape `(N, D)`, `y` shape `(N, Q)`. Warns if inputs are not float64.
+`Dataset` is a `@dataclass(slots=True)` registered as a JAX pytree. Requires 2D arrays: `X` shape `(N, D)`, `y` shape `(N, Q)`. Warns if JAX does not use the inputs as float64; with `jax_enable_x64` off, that includes a float64 NumPy array.
