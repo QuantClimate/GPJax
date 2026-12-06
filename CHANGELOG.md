@@ -96,10 +96,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and spread. `AnalyticalGaussianIntegrator` raises `ValueError` for such a
   vector; before, it returned wrong expected log-likelihoods.
 - **`CollapsedVariationalGaussian` refuses more than one target column or
-  noise value.** `condition` and `collapsed_elbo` raise `ValueError`; before,
-  they returned a wrong bound.
-- **A `noise_transform` callable that is not `jnp.exp` or `jax.nn.softplus`
-  raises `TypeError`** in `HeteroscedasticGaussian` and `HeteroscedasticGEV`.
+  noise value.** `condition`, `predict` and `collapsed_elbo` raise
+  `ValueError`; before, they returned a wrong result.
+- **A `noise_transform` callable that is not `jnp.exp`, `np.exp` or
+  `jax.nn.softplus` raises `TypeError`** in `HeteroscedasticGaussian` and
+  `HeteroscedasticGEV`.
   Before, it was replaced by `SoftplusTransform` with no warning, and a
   function with the name `exp` was replaced by `LogNormalTransform`. For a
   custom transform, subclass `AbstractNoiseTransform`.
@@ -115,8 +116,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at 1e-2, not 0; before, `fit` left it at 0 and `fit_scipy` stopped at
   iteration 0. `OrthogonalMixingMatrix.U` is the Q factor of a QR
   decomposition, not the polar factor of an SVD, because the SVD gradient was
-  NaN or wrong at the start that `create_oilmm_from_data` gives. For a random
-  start, `U` is a different orthonormal matrix than before.
+  NaN or wrong at the start that `create_oilmm_from_data` gives. For the same
+  `U_latent`, `U` can be a different orthonormal matrix than before. This
+  applies to a random start and to the start that `create_oilmm_from_data`
+  gives.
 - **`gpx.fit` works on `RationalQuadratic`, `Polynomial`, `GraphKernel`, `RFF`
   and `GraphVariationalGaussian`.** `RationalQuadratic.alpha` is a
   `PositiveReal` and `Polynomial.shift` a `NonNegativeReal`, so each optimiser
@@ -148,8 +151,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `noise_variational.model.likelihood` is `None`.
   `HeteroscedasticVariationalFamily.predict` and `heteroscedastic_elbo`
   calculate only the predictive variances, not two N × N covariances.
-  skgp 0.1.0 does not work with this change: a fit with heteroscedastic noise
-  raises `ValueError`. Use skgp 0.1.1 or later.
+  With skgp 0.1.0, a fit with heteroscedastic noise raises `ValueError`. Use
+  skgp 0.1.1 or later.
 - **A copied kernel is the same pytree as its original.** A computation engine
   compares by its type and its attributes, as an integrator does. Before, a
   kernel from `pickle.loads` or `copy.deepcopy` had a different pytree
