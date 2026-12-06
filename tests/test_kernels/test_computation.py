@@ -29,8 +29,18 @@ def test_a_copied_kernel_has_the_pytree_structure_of_its_original(copy_of):
     copied = copy_of(kernel)
 
     assert jax.tree.structure(copied) == jax.tree.structure(kernel)
-    # `jax.tree.map` raises when the two structures are different.
-    jax.tree.map(jnp.add, copied, kernel)
+
+    trace_count = 0
+
+    @jax.jit
+    def traced(kernel):
+        nonlocal trace_count
+        trace_count += 1
+        return jnp.zeros(())
+
+    traced(kernel)
+    traced(copied)
+    assert trace_count == 1
 
 
 def test_computation_engines_compare_by_type():
