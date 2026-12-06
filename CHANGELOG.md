@@ -119,6 +119,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `noise_variational.model.likelihood` is `None`.
   `HeteroscedasticVariationalFamily.predict` and `heteroscedastic_elbo`
   calculate only the predictive variances, not two N × N covariances.
+- **A copied kernel is the same pytree as its original.** A computation engine
+  compares by its type and its attributes, as an integrator does. Before, a
+  kernel from `pickle.loads` or `copy.deepcopy` had a different pytree
+  structure from its original, because the copy holds a new engine object:
+  `jax.tree.map` over the two raised, and a jit-compiled function compiled
+  again for the copy. The same applied to two kernels that were built with
+  separate engine objects, for example
+  `RBF(compute_engine=DenseKernelComputation())`.
 
 ## [1.3.0] — 2026-11-25
 
