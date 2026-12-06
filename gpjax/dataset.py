@@ -148,20 +148,18 @@ def _check_shape(X: Num[Array, "..."] | None, y: Num[Array, "..."] | None) -> No
 
 
 def _check_precision(X: Num[Array, "..."] | None, y: Num[Array, "..."] | None) -> None:
-    r"""Checks the precision of $X$ and $y$."""
-    if X is not None and X.dtype != jnp.float64:
-        warnings.warn(
-            "X is not of type float64. "
-            f"Got X.dtype={X.dtype}. This may lead to numerical instability. ",
-            stacklevel=2,
-        )
-
-    if y is not None and y.dtype != jnp.float64:
-        warnings.warn(
-            "y is not of type float64."
-            f"Got y.dtype={y.dtype}. This may lead to numerical instability.",
-            stacklevel=2,
-        )
+    r"""Warns when JAX does not use $X$ or $y$ as float64."""
+    for name, array in (("X", X), ("y", y)):
+        if array is None:
+            continue
+        # JAX uses a float64 NumPy array as float32 when `jax_enable_x64` is off.
+        used = jax.dtypes.canonicalize_dtype(array.dtype)
+        if used != jnp.float64:
+            warnings.warn(
+                f"{name} is not of type float64. Got {name}.dtype={array.dtype}, "
+                f"which JAX uses as {used}. This may lead to numerical instability.",
+                stacklevel=2,
+            )
 
 
 __all__ = [

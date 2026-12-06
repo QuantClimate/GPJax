@@ -34,6 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`Dataset` warns when JAX uses its arrays in 32-bit.** With
+  `jax_enable_x64` off, which is the JAX default, JAX uses a float64 NumPy
+  array as float32. Before, `Dataset` gave no precision warning for such an
+  array, because it read the dtype of the input. The warning now also gives
+  the dtype that JAX uses.
 - **`fit_scipy` runs L-BFGS-B, as its docstring says**
   ([#837](https://github.com/QuantClimate/GPJax/issues/837)). Before,
   `fit_scipy` gave SciPy no method, so SciPy used BFGS. BFGS can diverge on a

@@ -14,6 +14,7 @@
 # ==============================================================================
 
 from dataclasses import is_dataclass
+import warnings
 
 try:
     from beartype.roar import BeartypeCallHintParamViolation
@@ -24,9 +25,11 @@ except ImportError:
     ValidationErrors = ValueError
 
 from gpjax.dataset import Dataset
+import jax
 from jax import config
 import jax.numpy as jnp
 import jax.tree_util as jtu
+import numpy as np
 import pytest
 
 config.update("jax_enable_x64", True)
@@ -191,6 +194,18 @@ def test_precision_warning(
         Dataset(X=x, y=y)
 
     assert len(record) == expected_warnings
+
+
+@pytest.mark.parametrize("x64", [True, False])
+def test_precision_warning_follows_the_dtype_that_jax_uses(x64: bool) -> None:
+    """JAX uses a float64 NumPy array as float32 when 64-bit floats are off."""
+    x, y = np.ones((5, 1)), np.ones((5, 1))
+
+    with jax.enable_x64(x64), warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        Dataset(X=x, y=y)
+
+    assert len(record) == (0 if x64 else 2)
 
 
 def test_dataset_single_output_properties():
