@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-06
+
+Install this release before you upgrade GPJax to 1.3.0.
+
+### Fixed
+
+- A fit with `learned_noise="heteroscedastic"` works with GPJax 1.3.0. With skgp 0.1.0 and GPJax 1.3.0, each such fit raises `ValueError`. skgp 0.1.1 works with each GPJax from 1.1.0 to 1.3.0.
+
 ## [0.1.0] - 2026-11-26
 
 skgp's code moved into the [GPJax repository](https://github.com/QuantClimate/GPJax), in the folder `skgp/`. Install skgp from PyPI as before. Report issues at https://github.com/QuantClimate/GPJax/issues.
@@ -93,7 +101,8 @@ The first release with working code: 0.0.1 only reserved the name on PyPI.
 
 - The name `skgp` on PyPI, with a placeholder `hello()` function.
 
-[Unreleased]: https://github.com/QuantClimate/GPJax/compare/skgp-v0.1.0...HEAD
+[Unreleased]: https://github.com/QuantClimate/GPJax/compare/skgp-v0.1.1...HEAD
+[0.1.1]: https://github.com/QuantClimate/GPJax/releases/tag/skgp-v0.1.1
 [0.1.0]: https://github.com/QuantClimate/GPJax/releases/tag/skgp-v0.1.0
 [0.0.4]: https://pypi.org/project/skgp/0.0.4/
 [0.0.3]: https://pypi.org/project/skgp/0.0.3/

@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] — 2026-12-06
+
+### Added
+
+- **Multi-class classification.** `likelihoods.Categorical(num_classes=C)` gives
+  p(y = c | f) = softmax(f)_c, with one latent GP for each class; all classes
+  share one kernel and one mean function. Labels are float class indices of
+  shape `(N, 1)`. `WhitenedVariationalGaussian` holds one variational mean and
+  root for each class, and `NonConjugateModel` holds an `(N, C)` latent. The
+  latent predictive is flattened in blocked order (index c·N + n), and
+  `Categorical.predict` gives class probabilities from the moment-scaled
+  softmax. The new `integrators.MonteCarloIntegrator` computes the expected
+  log likelihood; it needs a random key, which you give as
+  `elbo(q, data, key=key)` (see ADR-0002). `lx.diagonal` now works on
+  `BlockDiag`.
+
 ### Changed
 
 - **GPJax builds with `uv_build`.** `pyproject.toml` holds the version, and
@@ -34,6 +50,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The OILMM predictive is in blocked order.** `OILMMPosterior` returns its
+  mean, dense covariance and marginal variances with index p·N + n. Thus the
+  test inputs of output 0 come first. `ICMKernel`, `LCMKernel` and
+  `Categorical` use the same order. Before, the index was n·P + p, although
+  the docstring said "output-major". The shape does not change: replace
+  `pred.mean.reshape(N, P)` with `pred.mean.reshape(P, N).T` (see
+  `docs/migration.md`).
 - **`Dataset` warns when JAX uses its arrays in 32-bit.** With
   `jax_enable_x64` off, which is the JAX default, JAX uses a float64 NumPy
   array as float32. Before, `Dataset` gave no precision warning for such an
@@ -73,10 +96,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and spread. `AnalyticalGaussianIntegrator` raises `ValueError` for such a
   vector; before, it returned wrong expected log-likelihoods.
 - **`CollapsedVariationalGaussian` refuses more than one target column or
-  noise value.** `condition` and `collapsed_elbo` raise `ValueError`; before,
-  they returned a wrong bound.
-- **A `noise_transform` callable that is not `jnp.exp` or `jax.nn.softplus`
-  raises `TypeError`** in `HeteroscedasticGaussian` and `HeteroscedasticGEV`.
+  noise value.** `condition`, `predict` and `collapsed_elbo` raise
+  `ValueError`; before, they returned a wrong result.
+- **A `noise_transform` callable that is not `jnp.exp`, `np.exp` or
+  `jax.nn.softplus` raises `TypeError`** in `HeteroscedasticGaussian` and
+  `HeteroscedasticGEV`.
   Before, it was replaced by `SoftplusTransform` with no warning, and a
   function with the name `exp` was replaced by `LogNormalTransform`. For a
   custom transform, subclass `AbstractNoiseTransform`.
@@ -92,8 +116,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at 1e-2, not 0; before, `fit` left it at 0 and `fit_scipy` stopped at
   iteration 0. `OrthogonalMixingMatrix.U` is the Q factor of a QR
   decomposition, not the polar factor of an SVD, because the SVD gradient was
-  NaN or wrong at the start that `create_oilmm_from_data` gives. For a random
-  start, `U` is a different orthonormal matrix than before.
+  NaN or wrong at the start that `create_oilmm_from_data` gives. For the same
+  `U_latent`, `U` can be a different orthonormal matrix than before. This
+  applies to a random start and to the start that `create_oilmm_from_data`
+  gives.
 - **`gpx.fit` works on `RationalQuadratic`, `Polynomial`, `GraphKernel`, `RFF`
   and `GraphVariationalGaussian`.** `RationalQuadratic.alpha` is a
   `PositiveReal` and `Polynomial.shift` a `NonNegativeReal`, so each optimiser
@@ -125,6 +151,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `noise_variational.model.likelihood` is `None`.
   `HeteroscedasticVariationalFamily.predict` and `heteroscedastic_elbo`
   calculate only the predictive variances, not two N × N covariances.
+  With skgp 0.1.0, a fit with heteroscedastic noise raises `ValueError`. Use
+  skgp 0.1.1 or later.
 - **A copied kernel is the same pytree as its original.** A computation engine
   compares by its type and its attributes, as an integrator does. Before, a
   kernel from `pickle.loads` or `copy.deepcopy` had a different pytree
@@ -135,32 +163,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `RBF(compute_engine=DenseKernelComputation())`. An engine of your own with
   attributes that cannot be compared, for example arrays, still compares by
   identity.
-
-## [1.3.0] — 2026-11-25
-
-### Added
-
-- **Multi-class classification.** `likelihoods.Categorical(num_classes=C)` gives
-  p(y = c | f) = softmax(f)_c, with one latent GP for each class; all classes
-  share one kernel and one mean function. Labels are float class indices of
-  shape `(N, 1)`. `WhitenedVariationalGaussian` holds one variational mean and
-  root for each class, and `NonConjugateModel` holds an `(N, C)` latent. The
-  latent predictive is flattened in blocked order (index c·N + n), and
-  `Categorical.predict` gives class probabilities from the moment-scaled
-  softmax. The new `integrators.MonteCarloIntegrator` computes the expected
-  log likelihood; it needs a random key, which you give as
-  `elbo(q, data, key=key)` (see ADR-0002). `lx.diagonal` now works on
-  `BlockDiag`.
-
-### Fixed
-
-- **The OILMM predictive is in blocked order.** `OILMMPosterior` returns its
-  mean, dense covariance and marginal variances with index p·N + n. Thus the
-  test inputs of output 0 come first. `ICMKernel`, `LCMKernel` and
-  `Categorical` use the same order. Before, the index was n·P + p, although
-  the docstring said "output-major". The shape does not change: replace
-  `pred.mean.reshape(N, P)` with `pred.mean.reshape(P, N).T` (see
-  `docs/migration.md`).
 
 ## [1.2.0] — 2026-11-25
 
@@ -709,6 +711,7 @@ instructions.
 - Added: `equinox>=0.11`, `paramax>=0.0.5`, `lineax`.
 - Removed: `flax`, `cola-ml`.
 
+[1.3.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.3.0
 [1.2.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.2.0
 [1.1.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.1.0
 [1.0.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.0.0

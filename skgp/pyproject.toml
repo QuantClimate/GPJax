@@ -1,6 +1,6 @@
 [project]
 name = "skgp"
-version = "0.1.0"
+version = "0.1.1"
 description = "Easy fitting of Gaussian process models."
 readme = "README.md"
 authors = [

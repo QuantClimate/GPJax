@@ -3501,7 +3501,7 @@ wheels = [
 
 [[package]]
 name = "skgp"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "skgp" }
 dependencies = [
     { name = "equinox" },
