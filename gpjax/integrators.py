@@ -26,7 +26,8 @@ GL = tp.TypeVar("GL", bound="Gaussian")
 class AbstractIntegrator(_ValueEquality):
     r"""Base class for integrators.
 
-    Two integrators are equal when they have the same type and the same settings.
+    Two integrators are equal when they have the same type and the same
+    attributes.
     """
 
     @abc.abstractmethod

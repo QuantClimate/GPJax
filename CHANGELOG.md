@@ -132,7 +132,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `jax.tree.map` over the two raised, and a jit-compiled function compiled
   again for the copy. The same applied to two kernels that were built with
   separate engine objects, for example
-  `RBF(compute_engine=DenseKernelComputation())`.
+  `RBF(compute_engine=DenseKernelComputation())`. An engine of your own with
+  attributes that cannot be compared, for example arrays, still compares by
+  identity.
 
 ## [1.3.0] — 2026-11-25
 
