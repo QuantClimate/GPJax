@@ -1,5 +1,9 @@
+import copy
+import pickle
+
 from gpjax.kernels.computations import (
     ConstantDiagonalKernelComputation,
+    DenseKernelComputation,
     DiagonalKernelComputation,
 )
 from gpjax.kernels.stationary import (
@@ -8,9 +12,32 @@ from gpjax.kernels.stationary import (
     Matern32,
     Matern52,
 )
+import jax
 import jax.numpy as jnp
 import lineax as lx
 import pytest
+
+
+@pytest.mark.parametrize(
+    "copy_of",
+    [copy.deepcopy, lambda kernel: pickle.loads(pickle.dumps(kernel))],
+    ids=["deepcopy", "pickle"],
+)
+def test_a_copied_kernel_has_the_pytree_structure_of_its_original(copy_of):
+    """A copy holds a new engine object, which must be equal to the original's."""
+    kernel = RBF() + Matern52()
+    copied = copy_of(kernel)
+
+    assert jax.tree.structure(copied) == jax.tree.structure(kernel)
+    # `jax.tree.map` raises when the two structures are different.
+    jax.tree.map(jnp.add, copied, kernel)
+
+
+def test_computation_engines_compare_by_type():
+    """Engines of different types are not equal, or jit would reuse the wrong code."""
+    assert DenseKernelComputation() == DenseKernelComputation()
+    assert hash(DenseKernelComputation()) == hash(DenseKernelComputation())
+    assert DenseKernelComputation() != DiagonalKernelComputation()
 
 
 def test_dense_computation():
