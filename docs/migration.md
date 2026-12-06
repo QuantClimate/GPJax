@@ -10,9 +10,14 @@ the full history.
 
 ## 1.2.x → 1.3.0
 
-GPJax `1.3` adds features and one fix that can change the results of existing
-code. The OILMM predictive is now in blocked order. `ICMKernel`, `LCMKernel`
-and the `Categorical` likelihood already use this order.
+GPJax `1.3` adds features and fixes. Some fixes change the results of existing
+code, and some make existing code raise an error. The
+[changelog](gh:blob/main/CHANGELOG.md) gives the reason for each one.
+
+### The OILMM predictive is in blocked order
+
+`ICMKernel`, `LCMKernel` and the `Categorical` likelihood already use this
+order.
 
 - `OILMMPosterior(test_inputs)` and `OILMMPosterior.predict` return `N · P`
   values with index p·N + n. The `N` test inputs of output 0 come first, then
@@ -24,6 +29,50 @@ and the `Categorical` likelihood already use this order.
   mean.
 - To get an `(N, P)` array, replace `pred.mean.reshape(N, P)` with
   `pred.mean.reshape(P, N).T`. Do the same for the variances.
+
+### Code that now raises an error
+
+- A `PositiveReal` or a `NonNegativeReal` with a value that is not above 0
+  raises `ValueError`. Examples are `Gaussian(obs_stddev=0.0)` and
+  `Polynomial(shift=0.0)`. To hold a fixed zero, pass
+  `paramax.non_trainable(jnp.asarray(0.0))`.
+- A `noise_transform` callable that is not `jnp.exp` or `jax.nn.softplus`
+  raises `TypeError` in `HeteroscedasticGaussian` and `HeteroscedasticGEV`.
+  For a transform of your own, subclass `AbstractNoiseTransform`.
+- `CollapsedVariationalGaussian` raises `ValueError` for more than one target
+  column or more than one noise value.
+- `AnalyticalGaussianIntegrator` raises `ValueError` for
+  `Gaussian(obs_stddev=<vector>)` with one noise value for each data row.
+- `from_xarray` raises `TypeError` for a `timedelta64` input or target.
+  Convert the column to numbers in the unit that you want.
+- `import gpjax` needs an installed GPJax. A source folder on `sys.path` alone
+  is not sufficient.
+
+### Code that now gives different results
+
+- `fit_scipy` runs L-BFGS-B. Before, SciPy used BFGS.
+- `fit`, `fit_scipy` and `fit_lbfgs` train `RationalQuadratic.alpha` and
+  `Polynomial.shift`. Before, these stayed at their start values. To keep one
+  fixed, pass `paramax.non_trainable(jnp.asarray(value))`.
+- `RFF.frequencies` and the `frequencies` argument hold the spectral draws at
+  lengthscale 1. If you pass frequencies that you sampled at lengthscale ℓ,
+  multiply them by ℓ.
+- The OILMM latent noise variance starts at 1e-2, not 0. For a random start,
+  `OrthogonalMixingMatrix.U` is a different orthonormal matrix.
+- `isinstance(x, PositiveReal)` is true for a `NonNegativeReal`.
+- `Dataset` warns for a float64 NumPy array when `jax_enable_x64` is off,
+  because JAX uses that array as float32.
+
+### The heteroscedastic variational family holds each value one time
+
+- `q.model` of a `HeteroscedasticVariationalFamily` is made from its two
+  families. After a fit, it holds the trained priors and likelihood.
+- `q.signal_variational.model` is a `JointModel` of the signal prior and the
+  likelihood.
+- `q.noise_variational.model.likelihood` is `None`. Where you used
+  `q.noise_variational.model` as a full model, use `q.model.noise_model`.
+- skgp 0.1.0 does not work with GPJax 1.3.0 when the noise is heteroscedastic.
+  Use skgp 0.1.1 or later.
 
 ## 1.1.x → 1.2.0
 
