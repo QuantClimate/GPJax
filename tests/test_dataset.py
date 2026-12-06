@@ -14,6 +14,7 @@
 # ==============================================================================
 
 from dataclasses import is_dataclass
+import warnings
 
 try:
     from beartype.roar import BeartypeCallHintParamViolation
@@ -24,9 +25,11 @@ except ImportError:
     ValidationErrors = ValueError
 
 from gpjax.dataset import Dataset
+import jax
 from jax import config
 import jax.numpy as jnp
 import jax.tree_util as jtu
+import numpy as np
 import pytest
 
 config.update("jax_enable_x64", True)
@@ -193,6 +196,29 @@ def test_precision_warning(
     assert len(record) == expected_warnings
 
 
+@pytest.mark.parametrize("x64", [True, False])
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_precision_warning_follows_the_dtype_that_jax_uses(x64: bool, dtype) -> None:
+    """JAX uses a float64 NumPy array as float32 when 64-bit floats are off."""
+    x, y = np.ones((5, 1), dtype=dtype), np.ones((5, 1), dtype=dtype)
+
+    config.update("jax_enable_x64", x64)
+    try:
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            Dataset(X=x, y=y)
+    finally:
+        config.update("jax_enable_x64", True)
+
+    if x64 and dtype == np.float64:
+        assert len(record) == 0
+    else:
+        assert [warning.category for warning in record] == [UserWarning] * 2
+        for name, warning in zip("Xy", record, strict=True):
+            assert str(warning.message).startswith(f"{name} is not of type float64.")
+            assert "which JAX uses as float32" in str(warning.message)
+
+
 def test_dataset_single_output_properties():
     """Single-output dataset has multi_output=False, num_outputs=1."""
     X = jnp.linspace(0, 1, 10).reshape(-1, 1)
@@ -219,7 +245,6 @@ def test_n_total_defaults_to_none():
 
 def test_get_batch_stamps_n_total():
     from gpjax.fit import get_batch
-    import jax
     import jax.random as jr
 
     x = jnp.linspace(0.0, 1.0, 25).reshape(-1, 1)
@@ -238,8 +263,6 @@ def test_get_batch_stamps_n_total():
 
 
 def test_vmap_can_return_a_dataset():
-    import jax
-
     x = jnp.linspace(0.0, 1.0, 5).reshape(-1, 1)
     targets = jnp.ones((3, 5, 1))
 
