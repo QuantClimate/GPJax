@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`LowerTriangular.from_packed` and `LowerTriangular.identity`**
+  ([#839](https://github.com/QuantClimate/GPJax/issues/839)). Construct a
+  `LowerTriangular` directly from its packed unconstrained vector or as an
+  identity factor without allocating and inverting a dense $m \times m$
+  matrix. `VariationalGaussian` and its subclasses now use
+  `LowerTriangular.identity` for their default root covariance and accept an
+  existing `LowerTriangular` without materialising the dense matrix.
+
 ## [1.3.0] — 2026-12-06
 
 ### Added

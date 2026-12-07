@@ -258,47 +258,62 @@ class VariationalGaussian(AbstractVariationalGaussian[L]):
         self,
         model: JointModel,
         inducing_inputs: Int[Array, "N D"] | Float[Array, "N D"],
-        variational_mean: Float[Array, "N L"] | None = None,
-        variational_root_covariance: Float[Array, "... N N"] | None = None,
+        variational_mean: Float[Array, "N L"] | Real | None = None,
+        variational_root_covariance: (
+            Float[Array, "... N N"] | LowerTriangular | None
+        ) = None,
     ):
         super().__init__(model, inducing_inputs)
 
         num_latent_functions = model.likelihood.num_latent_functions
+        num_inducing = self.num_inducing
         if variational_mean is None:
-            variational_mean = jnp.zeros((self.num_inducing, num_latent_functions))
-
-        if variational_root_covariance is None:
-            variational_root_covariance = jnp.eye(self.num_inducing)
-            if num_latent_functions > 1:
-                variational_root_covariance = jnp.broadcast_to(
-                    variational_root_covariance,
-                    (num_latent_functions, self.num_inducing, self.num_inducing),
-                )
+            variational_mean = jnp.zeros((num_inducing, num_latent_functions))
 
         # One mean column and one (M, M) root for each latent function; the
         # root has no leading axis when there is one latent function.
-        num_inducing = self.num_inducing
         expected_mean_shape = (num_inducing, num_latent_functions)
         expected_root_shape = (num_inducing, num_inducing)
         if num_latent_functions > 1:
             expected_root_shape = (num_latent_functions, *expected_root_shape)
+
         mean_shape = jnp.shape(val(variational_mean))
-        root_shape = jnp.shape(val(variational_root_covariance))
         if mean_shape != expected_mean_shape:
             raise ValueError(
                 f"variational_mean has shape {mean_shape}, but the "
                 f"{num_inducing} inducing inputs and {num_latent_functions} "
                 f"latent functions need shape {expected_mean_shape}."
             )
-        if root_shape != expected_root_shape:
-            raise ValueError(
-                f"variational_root_covariance has shape {root_shape}, but the "
-                f"{num_inducing} inducing inputs and {num_latent_functions} "
-                f"latent functions need shape {expected_root_shape}."
-            )
 
-        self.variational_mean = Real(variational_mean)
-        self.variational_root_covariance = LowerTriangular(variational_root_covariance)
+        self.variational_mean = (
+            variational_mean
+            if isinstance(variational_mean, Real)
+            else Real(variational_mean)
+        )
+
+        if variational_root_covariance is None:
+            batch_shape = (num_latent_functions,) if num_latent_functions > 1 else ()
+            self.variational_root_covariance = LowerTriangular.identity(
+                num_inducing, batch_shape=batch_shape
+            )
+        else:
+            if isinstance(variational_root_covariance, LowerTriangular):
+                root_shape = variational_root_covariance._matrix_shape()
+                root_param = variational_root_covariance
+            else:
+                root_shape = jnp.shape(val(variational_root_covariance))
+                root_param = None
+            if root_shape != expected_root_shape:
+                raise ValueError(
+                    f"variational_root_covariance has shape {root_shape}, but the "
+                    f"{num_inducing} inducing inputs and {num_latent_functions} "
+                    f"latent functions need shape {expected_root_shape}."
+                )
+            self.variational_root_covariance = (
+                root_param
+                if root_param is not None
+                else LowerTriangular(variational_root_covariance)
+            )
 
     def prior_kl(self) -> ScalarFloat:
         r"""Compute the prior KL divergence.
@@ -417,8 +432,10 @@ class GraphVariationalGaussian(VariationalGaussian[L]):
         self,
         model: JointModel,
         inducing_inputs: Int[Array, "N D"],
-        variational_mean: Float[Array, "N 1"] | None = None,
-        variational_root_covariance: Float[Array, "N N"] | None = None,
+        variational_mean: Float[Array, "N 1"] | Real | None = None,
+        variational_root_covariance: (
+            Float[Array, "N N"] | LowerTriangular | None
+        ) = None,
     ):
         super().__init__(
             model,
@@ -944,8 +961,8 @@ class VariationalGaussianInit:
     """Initialization parameters for a variational Gaussian distribution."""
 
     inducing_inputs: Int[Array, "N D"] | Float[Array, "N D"]
-    variational_mean: Float[Array, "N 1"] | None = None
-    variational_root_covariance: Float[Array, "N N"] | None = None
+    variational_mean: Float[Array, "N 1"] | Real | None = None
+    variational_root_covariance: Float[Array, "N N"] | LowerTriangular | None = None
 
 
 class HeteroscedasticPrediction(tp.NamedTuple):
@@ -977,10 +994,14 @@ class HeteroscedasticVariationalFamily(AbstractVariationalFamily[HL]):
         model: HP,
         inducing_inputs: Int[Array, "N D"] | Float[Array, "N D"] = None,
         inducing_inputs_g: Int[Array, "M D"] | Float[Array, "M D"] | None = None,
-        variational_mean_f: Float[Array, "N 1"] | None = None,
-        variational_root_covariance_f: Float[Array, "N N"] | None = None,
-        variational_mean_g: Float[Array, "M 1"] | None = None,
-        variational_root_covariance_g: Float[Array, "M M"] | None = None,
+        variational_mean_f: Float[Array, "N 1"] | Real | None = None,
+        variational_root_covariance_f: (
+            Float[Array, "N N"] | LowerTriangular | None
+        ) = None,
+        variational_mean_g: Float[Array, "M 1"] | Real | None = None,
+        variational_root_covariance_g: (
+            Float[Array, "M M"] | LowerTriangular | None
+        ) = None,
         signal_init: VariationalGaussianInit | None = None,
         noise_init: VariationalGaussianInit | None = None,
     ):
