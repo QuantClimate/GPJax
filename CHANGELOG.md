@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `fit_scipy` can return SciPy's `OptimizeResult` and accepts an iteration
+  callback for reporting progress ([#838](https://github.com/QuantClimate/GPJax/issues/838)).
+
 ## [1.3.0] — 2026-12-06
 
 ### Added

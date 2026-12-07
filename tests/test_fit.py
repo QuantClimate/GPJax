@@ -201,6 +201,48 @@ class _Scalar(eqx.Module):
         self.weight = Real(jnp.array(weight))
 
 
+def test_fit_scipy_returns_result_and_iteration_callbacks(monkeypatch):
+    data = Dataset(X=jnp.zeros((1, 1)), y=jnp.zeros((1, 1)))
+
+    def objective(model, data):
+        return (val(model.weight) - 3.0) ** 2
+
+    fake_result = OptimizeResult(
+        x=jnp.array([0.0]),
+        fun=9.0,
+        success=True,
+        message="converged",
+        nit=2,
+    )
+
+    def fake_minimize(*args, **kwargs):
+        kwargs["callback"](kwargs["x0"])
+        kwargs["callback"](kwargs["x0"])
+        return fake_result
+
+    monkeypatch.setattr(sys.modules["gpjax.fit"], "minimize", fake_minimize)
+    iterations = []
+
+    def callback(iteration, objective_value):
+        iterations.append((iteration, objective_value))
+
+    _, history, result = fit_scipy(
+        model=_Scalar(0.0),
+        objective=objective,
+        train_data=data,
+        verbose=False,
+        return_result=True,
+        callback=callback,
+    )
+
+    assert result is fake_result
+    assert result.success
+    assert result.nit == 2
+    assert result.message == "converged"
+    assert iterations == [(1, 9.0), (2, 9.0)]
+    assert len(history) == 3
+
+
 def _nan_above_two(model, data):
     # The minimum of (w - 3)^2 is at w = 3, but the objective is NaN for w >= 2.
     # From w = 0, L-BFGS-B steps towards w = 3, its line search reaches the NaN
