@@ -26,7 +26,7 @@ import jax.numpy as jnp
 import jax.random as jr
 import numpy as np
 import optax as ox
-from scipy.optimize import OptimizeWarning, minimize
+from scipy.optimize import OptimizeResult, OptimizeWarning, minimize
 
 from gpjax.dataset import Dataset
 from gpjax.natural_gradients import (
@@ -226,7 +226,9 @@ def fit_scipy(
     max_iters: int = 500,
     verbose: bool = True,
     safe: bool = True,
-) -> tuple[Model, Array]:
+    return_result: bool = False,
+    callback: tp.Callable[[int, float], None] | None = None,
+) -> tuple[Model, Array] | tuple[Model, Array, OptimizeResult]:
     r"""Train a Module model with respect to a supplied Objective function
     using SciPy's L-BFGS-B optimiser.
 
@@ -245,11 +247,22 @@ def fit_scipy(
             Defaults to True.
         safe (bool): Whether to validate inputs before optimisation. Defaults to
             True.
+        return_result (bool): Whether to include the raw ``OptimizeResult`` as a
+            third return value. Defaults to False.
+        callback (Callable[[int, float], None] | None): Called after each
+            SciPy iteration with the one-based iteration number and objective.
+            It is not called for the initial objective evaluation. Defaults to
+            None.
 
     Returns:
-        tuple[Module, Array]: A tuple of the optimised model and an array of
-            objective values recorded at each iteration. The last value of the
-            history is the objective value of the returned model.
+        tuple[Module, Array] | tuple[Module, Array, OptimizeResult]: By default,
+            a tuple of the optimised model and an array of objective values
+            recorded at each iteration. The last value of the history is the
+            objective value of the returned model. If ``return_result`` is True,
+            the raw SciPy result is appended as the third item. Its endpoint
+            refers to the final solver iterate, which can differ from the
+            returned model when a non-finite final objective causes an earlier
+            finite iterate to be restored.
 
         If the objective after the last step is not finite (for example NaN),
         ``fit_scipy`` returns the last iterate whose objective is finite. The
@@ -317,6 +330,8 @@ def fit_scipy(
         history.append(scipy_wrapper(x)[0])
         if np.isfinite(history[-1]):
             last_finite = (len(history) - 1, np.array(x))
+        if callback is not None:
+            callback(len(history) - 1, float(history[-1]))
 
     result = minimize(
         fun=scipy_wrapper,
@@ -362,6 +377,8 @@ def fit_scipy(
     # Reconstruct model
     model = eqx.combine(params, static)
 
+    if return_result:
+        return model, history, result
     return model, history
 
 
