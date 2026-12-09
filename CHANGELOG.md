@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Probabilistic forecast metrics.** `metrics.crps` computes the continuous
+  ranked probability score from Gaussian marginals or an ensemble of samples.
+  `metrics.pit` computes Gaussian probability integral transform values, and
+  `metrics.interval_coverage` computes central prediction interval coverage.
+
 ## [1.3.0] — 2026-12-06
 
 ### Added

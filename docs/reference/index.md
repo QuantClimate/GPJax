@@ -16,6 +16,7 @@ likelihoods
 mean_functions
 parameters
 objectives
+metrics
 fit
 variational_families
 models
