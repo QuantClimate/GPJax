@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Stationary kernels accept a NumPy array as the lengthscale. Before, they
+  raised a `TypeError` that said the array is not array-like.
+
 ## [1.3.0] — 2026-12-06
 
 ### Added
