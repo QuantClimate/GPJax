@@ -75,7 +75,7 @@ The code of conduct outlines the expected behavior of contributors and helps to 
 welcoming and productive environment for all.
 
 Any breaches of the code of conduct should be reported using our [contact
-form](https://jaxgaussianprocesses.com/contact/).
+form](https://quantclimate.com/contact).
 
 
 ## Governance changes

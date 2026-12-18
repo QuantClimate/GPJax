@@ -26,6 +26,7 @@ from gpjax.kernels.computations import (
 )
 from gpjax.kernels.stationary.base import StationaryKernel
 from gpjax.kernels.stationary.utils import squared_distance
+from gpjax.parameters import PositiveReal
 from gpjax.typing import (
     Array,
     ScalarArray,
@@ -77,7 +78,10 @@ class RationalQuadratic(StationaryKernel):
             compute_engine: The computation engine that the kernel uses to compute the
                 covariance matrix.
         """
-        self.alpha = alpha
+        if isinstance(alpha, AbstractUnwrappable):
+            self.alpha = alpha
+        else:
+            self.alpha = PositiveReal(alpha)
 
         super().__init__(active_dims, lengthscale, variance, n_dims, compute_engine)
 

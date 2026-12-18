@@ -27,7 +27,7 @@ class TestOrthogonalMixingMatrix:
         assert mix.latent_noise_variance.unwrap().shape == (2,)
 
     def test_U_orthonormality(self):
-        """Test that U has orthonormal columns via SVD."""
+        """Test that U has orthonormal columns via QR."""
         from gpjax.models.oilmm import OrthogonalMixingMatrix
 
         key = jax.random.PRNGKey(123)
@@ -432,7 +432,7 @@ class TestOILMMConstructors:
         assert model.num_outputs == 4
         assert model.num_latent_gps == 2
 
-        # U should have orthonormal columns (from SVD projection)
+        # U should have orthonormal columns (from QR)
         U = model.mixing_matrix.U
         assert U.shape == (4, 2)
         assert jnp.allclose(U.T @ U, jnp.eye(2), atol=1e-6)
@@ -653,7 +653,8 @@ class TestOILMMMLL:
         """For tiny problem, verify against brute-force MOGP MLL."""
         import gpjax as gpx
         from gpjax.models.oilmm import OILMMModel, oilmm_mll
-        from gpjax.parameters import NonNegativeReal, PositiveReal
+        from gpjax.parameters import PositiveReal
+        import paramax
 
         key = jax.random.PRNGKey(789)
         n, p, m = 5, 3, 2
@@ -674,7 +675,7 @@ class TestOILMMMLL:
         model = eqx.tree_at(
             lambda mod: mod.mixing_matrix.latent_noise_variance,
             model,
-            NonNegativeReal(jnp.zeros(m)),
+            paramax.non_trainable(jnp.zeros(m)),
         )
         model = eqx.tree_at(
             lambda mod: mod.mixing_matrix.S,
@@ -997,6 +998,40 @@ def test_create_oilmm_from_data_two_points_finite():
     from gpjax.models.oilmm import val
 
     assert jnp.all(jnp.isfinite(val(model.mixing_matrix.S)))
+
+
+def test_create_oilmm_from_data_gives_a_correct_gradient_for_U_latent():
+    """The data start sets U_latent to eigenvectors, whose singular values are
+    all 1. The gradient of an SVD there divides by 0 and was NaN or wrong.
+    Only float64: a central finite difference in float32 is too noisy."""
+    from gpjax.dataset import Dataset
+    from gpjax.models.oilmm import create_oilmm_from_data, oilmm_mll
+    from gpjax.parameters import Real, val
+
+    N, P, M = 40, 5, 3
+    X = jnp.linspace(0.0, 1.0, N).reshape(-1, 1)
+    Y = jnp.hstack(
+        [jnp.sin(6.0 * X + i) + 0.2 * jr.normal(jr.key(i), X.shape) for i in range(P)]
+    )
+    data = Dataset(X=X, y=Y)
+    model = create_oilmm_from_data(dataset=data, num_latent_gps=M, key=jr.key(0))
+
+    def mll(U_latent):
+        return oilmm_mll(
+            eqx.tree_at(lambda m: m.mixing_matrix.U_latent, model, Real(U_latent)),
+            data,
+        )
+
+    U_latent = val(model.mixing_matrix.U_latent)
+    gradient = jax.grad(mll)(U_latent)
+    direction = jr.normal(jr.key(5), U_latent.shape)
+    step = 1e-6
+    finite_difference = (
+        mll(U_latent + step * direction) - mll(U_latent - step * direction)
+    ) / (2 * step)
+
+    assert jnp.all(jnp.isfinite(gradient))
+    assert jnp.allclose(jnp.sum(gradient * direction), finite_difference, rtol=1e-4)
 
 
 def test_oilmm_predict_diagonal_returns_diagonal_operator():

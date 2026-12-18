@@ -1,3 +1,4 @@
+import equinox as eqx
 from gpjax.kernels.approximations import RFF
 from gpjax.kernels.nonstationary import (
     Linear,
@@ -13,6 +14,7 @@ from gpjax.kernels.stationary import (
     RationalQuadratic,
     StationaryKernel,
 )
+from gpjax.parameters import PositiveReal
 import jax
 from jax import config
 import jax.numpy as jnp
@@ -188,20 +190,35 @@ def test_matern_rff_gram_matches_isotropic(n_dims):
 
 @pytest.mark.parametrize("n_dims", [1, 3])
 @pytest.mark.parametrize("lengthscale", [0.5, 1.0, 2.0])
-def test_rff_effective_frequencies_unchanged(n_dims: int, lengthscale: float):
-    """Folding the lengthscale into the spectral measure is bit-identical.
-
-    Previously the measure was standardised and `compute_features` divided the
-    draws by ℓ. Now the measure carries diag(ℓ)⁻¹ directly and no rescaling
-    happens downstream. Both routes must give the same effective frequencies.
-    """
+def test_rff_frequencies_are_draws_at_unit_lengthscale(n_dims: int, lengthscale: float):
+    """The stored frequencies do not depend on the start lengthscale."""
     base_kernel = Matern32(n_dims=n_dims, lengthscale=lengthscale)
     approx = RFF(base_kernel=base_kernel, num_basis_fns=64, key=jr.key(5))
 
-    # Reference: the pre-fix route — standardised draw, then divide by ℓ.
     standardised = npd.MultivariateStudentT(
         df=3, loc=jnp.zeros(n_dims), scale_tril=jnp.eye(n_dims)
     )
-    reference = standardised.sample(jr.key(5), (64,)) / lengthscale
+    reference = standardised.sample(jr.key(5), (64,))
 
-    assert jnp.array_equal(approx.frequencies, reference)
+    assert jnp.allclose(approx.frequencies, reference)
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+@pytest.mark.parametrize(
+    "lengthscale", [0.2, [0.2, 0.5]], ids=["one lengthscale", "one per input"]
+)
+def test_rff_gram_follows_a_change_of_the_base_kernel_lengthscale(dtype, lengthscale):
+    x = jr.uniform(jr.key(0), shape=(20, 2), minval=-2.0, maxval=2.0, dtype=dtype)
+    approx = RFF(base_kernel=RBF(n_dims=2), num_basis_fns=5000, key=jr.key(1))
+    changed = eqx.tree_at(
+        lambda k: k.base_kernel.lengthscale,
+        approx,
+        PositiveReal(jnp.asarray(lengthscale, dtype=dtype)),
+    )
+    exact = RBF(n_dims=2, lengthscale=lengthscale).gram(x).as_matrix()
+
+    before = approx.gram(x).as_matrix()
+    after = changed.gram(x).as_matrix()
+
+    assert jnp.max(jnp.abs(after - before)) > 0.1
+    assert jnp.max(jnp.abs(after - exact)) < 0.1

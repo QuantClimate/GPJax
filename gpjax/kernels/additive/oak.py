@@ -12,6 +12,7 @@ import jax
 from jax import lax
 import jax.numpy as jnp
 from jaxtyping import Float
+from paramax import AbstractUnwrappable
 
 from gpjax.kernels.base import AbstractKernel, val
 from gpjax.kernels.computations import DenseKernelComputation
@@ -141,7 +142,9 @@ class OrthogonalAdditiveKernel(AbstractKernel):
             Must be <= D.
         order_variances: Initial order variances of shape (max_order + 1,).
             Entry 0 is the offset variance, entry d is the d-th order
-            interaction variance. Defaults to ones.
+            interaction variance. Defaults to ones. A parameter wrapper is
+            kept as it is: to hold an order at 0, pass
+            ``paramax.non_trainable(...)``.
         fix_base_variance: If True (default), pin every base-kernel
             variance to 1 so that ``order_variances`` alone control
             per-order scaling.  This avoids over-parameterisation and
@@ -165,7 +168,9 @@ class OrthogonalAdditiveKernel(AbstractKernel):
         self,
         base_kernels: list[AbstractKernel],
         max_order: int | None = None,
-        order_variances: Float[Array, " D_tilde_plus_1"] | None = None,
+        order_variances: Float[Array, " D_tilde_plus_1"]
+        | AbstractUnwrappable
+        | None = None,
         fix_base_variance: bool = True,
         compute_engine: AbstractKernelComputation = DenseKernelComputation(),
     ):
@@ -189,7 +194,7 @@ class OrthogonalAdditiveKernel(AbstractKernel):
         if order_variances is None:
             order_variances = jnp.ones(max_order + 1)
 
-        if isinstance(order_variances, NonNegativeReal):
+        if isinstance(order_variances, AbstractUnwrappable):
             self.order_variances = order_variances
         else:
             self.order_variances = NonNegativeReal(order_variances)

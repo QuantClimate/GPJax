@@ -30,7 +30,6 @@ from jax import config
 import jax.numpy as jnp
 import jax.random as jr
 import lineax as lx
-from paramax import AbstractUnwrappable
 import pytest
 
 # Enable Float64 for more stable matrix inversions.
@@ -99,8 +98,10 @@ def test_init_override_paramtype(kernel_request):
     for param in params:
         if param in ("degree", "order", "weight_variance", "bias_variance"):
             continue
-        # Parameter is now a raw value, not a Static object
-        assert not isinstance(getattr(k, param), AbstractUnwrappable)
+        # A float shift is wrapped, so that the optimisers train it.
+        attr = getattr(k, param)
+        assert isinstance(attr, NonNegativeReal)
+        assert jnp.allclose(val(attr), jnp.asarray(params[param]))
 
 
 @pytest.mark.parametrize("kernel", [k[0] for k in TESTED_KERNELS])

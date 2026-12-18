@@ -4,9 +4,16 @@
 {
   "name": "gpjax-docs",
   "compatibility_date": "2026-09-30",
-  // Serve the docs only on the custom domain, not on workers.dev.
+  // Production is on the custom domain, not on gpjax-docs.<subdomain>.workers.dev.
   "workers_dev": false,
-  "preview_urls": false,
+  // Version URLs: Cloudflare serves every uploaded version, production
+  // included, at <version-id>-gpjax-docs.<subdomain>.workers.dev. The
+  // `preview-docs` job in .github/workflows/test_docs.yml uploads each pull request's
+  // smoke render as an undeployed version with the alias pr-<number>, served
+  // at pr-<number>-gpjax-docs.<subdomain>.workers.dev. A change to this value
+  // takes effect at the next `wrangler deploy` (the `deploy-docs` job, on a
+  // push to main), not at a version upload.
+  "preview_urls": true,
   // Cloudflare creates the DNS record and certificate for this hostname.
   "routes": [{ "pattern": "gpjax.quantclimate.com", "custom_domain": true }],
   "assets": {

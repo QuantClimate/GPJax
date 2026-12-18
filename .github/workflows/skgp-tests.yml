@@ -1,27 +1,16 @@
 name: "skgp tests"
 
-# skgp's checks. They run for changes to skgp and for changes to GPJax, because
-# skgp is built on GPJax and the workspace tests skgp against the GPJax code in
-# the same commit. A draft pull request is not tested: check locally while the
+# skgp's checks. skgp is built on GPJax, and the workspace tests skgp against
+# the GPJax code in the same commit. There is no `paths:` filter, so that these
+# jobs can be required checks: a required check that does not start blocks the
+# pull request. A draft pull request is not tested: check locally while the
 # work is in progress, then mark it ready.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - "skgp/**"
-      - "gpjax/**"
-      - "pyproject.toml"
-      - "uv.lock"
-      - ".github/workflows/skgp-tests.yml"
   push:
     branches:
       - main
-    paths:
-      - "skgp/**"
-      - "gpjax/**"
-      - "pyproject.toml"
-      - "uv.lock"
-      - ".github/workflows/skgp-tests.yml"
 
 # Every job grants itself the narrowest scope it needs: a read-only token for
 # checkout. This workflow publishes nothing.
@@ -74,7 +63,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           # The cache is on here, unlike in the release workflow: this workflow
           # publishes nothing, so a poisoned cache cannot reach a release.
@@ -129,7 +118,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
 

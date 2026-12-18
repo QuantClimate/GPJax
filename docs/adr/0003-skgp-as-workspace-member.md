@@ -55,5 +55,5 @@ member. They share one `uv.lock`.
 - Contributors and reviewers of GPJax also see skgp's issues and pull
   requests.
 - skgp's code is public.
-- Each skgp workflow runs only when the files that it depends on change.
-  Changes to GPJax's code also run skgp's tests.
+- skgp's tests run on each pull request, so that they can be required checks.
+  skgp's docs workflow runs only when the files that it depends on change.

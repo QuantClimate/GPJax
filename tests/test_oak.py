@@ -14,6 +14,7 @@ from gpjax.parameters import NonNegativeReal
 import jax
 import jax.numpy as jnp
 import jax.random as jr
+import paramax
 import pytest
 
 
@@ -519,3 +520,17 @@ class TestSobolIndices:
         y = jr.normal(jr.PRNGKey(1), shape=(20, 1))
         indices = sobol_indices(kernel, x, y, noise_variance=0.1)
         assert jnp.all(indices >= -1e-10)
+
+
+def test_order_variances_keep_a_parameter_of_the_user():
+    # An order at 0 cannot train, so the user gives a value that is held fixed.
+    base_kernels = [RBF(active_dims=[i]) for i in range(2)]
+    order_variances = paramax.non_trainable(jnp.array([0.0, 1.0, 0.5]))
+
+    kernel = OrthogonalAdditiveKernel(
+        base_kernels=base_kernels, order_variances=order_variances
+    )
+
+    assert kernel.order_variances is order_variances
+    x = jnp.array([0.5, -0.3])
+    assert jnp.isfinite(kernel(x, x))

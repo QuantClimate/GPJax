@@ -144,7 +144,7 @@ def fit(
         return objective(model, batch)
 
     # Initialise optimiser state.
-    opt_state = optim.init(eqx.filter(model, eqx.is_array))
+    opt_state = optim.init(eqx.filter(model, eqx.is_inexact_array))
 
     # Mini-batch random keys to scan over. The scan has one more iteration,
     # which only evaluates the objective of the model after the last step.
@@ -167,7 +167,7 @@ def fit(
         loss_val, grads = eqx.filter_value_and_grad(loss)(
             model, mini_batch_or_all_data(key)
         )
-        params = eqx.filter(model, eqx.is_array)
+        params = eqx.filter(model, eqx.is_inexact_array)
         finite = jnp.isfinite(loss_val)
         last_finite_params = _select(finite, params, last_finite_params)
         last_finite_index = jnp.where(finite, index, last_finite_index)
@@ -179,7 +179,7 @@ def fit(
         model = eqx.combine(
             _select(
                 is_step,
-                eqx.filter(eqx.apply_updates(model, updates), eqx.is_array),
+                eqx.filter(eqx.apply_updates(model, updates), eqx.is_inexact_array),
                 params,
             ),
             model,
@@ -192,7 +192,7 @@ def fit(
     scan = vscan if verbose else jax.lax.scan
 
     # Optimisation loop.
-    params, static = eqx.partition(model, eqx.is_array)
+    params, static = eqx.partition(model, eqx.is_inexact_array)
     indices = jnp.arange(num_iters + 1)
     (model, _, last_finite_params, last_finite_index), losses = scan(
         step,
@@ -206,7 +206,11 @@ def fit(
     # iterate whose objective is finite.
     use_last_finite = (last_finite_index >= 0) & (last_finite_index < num_iters)
     model = eqx.combine(
-        _select(use_last_finite, last_finite_params, eqx.filter(model, eqx.is_array)),
+        _select(
+            use_last_finite,
+            last_finite_params,
+            eqx.filter(model, eqx.is_inexact_array),
+        ),
         static,
     )
     _warn_if_last_finite_iterate_returned(use_last_finite, "fit")
@@ -289,7 +293,7 @@ def fit_scipy(
     model = _prepare_model(model, train_data)
 
     # Split model into trainable arrays and static parts
-    params, static = eqx.partition(model, eqx.is_array)
+    params, static = eqx.partition(model, eqx.is_inexact_array)
 
     # Loss definition
     def loss(params) -> ScalarFloat:
@@ -432,7 +436,7 @@ def fit_lbfgs(
     model = _prepare_model(model, train_data)
 
     # Split model into trainable arrays and static parts
-    params, static = eqx.partition(model, eqx.is_array)
+    params, static = eqx.partition(model, eqx.is_inexact_array)
 
     # Loss definition
     def loss(params) -> ScalarFloat:
@@ -686,7 +690,7 @@ def fit_natgrads(
     variational, hyper = partition_variational(model)
 
     # Initialise optimiser state on the hyperparameter partition only.
-    opt_state = optim.init(eqx.filter(hyper, eqx.is_array))
+    opt_state = optim.init(eqx.filter(hyper, eqx.is_inexact_array))
 
     # Mini-batch random keys to scan over.
     iter_keys = jr.split(key, num_iters)
@@ -727,7 +731,7 @@ def fit_natgrads(
         # (b) Optax step on hyperparameters and inducing inputs, at the updated q.
         _, grads = eqx.filter_value_and_grad(hyper_loss)(hyper, variational, batch)
         updates, opt_state = optim.update(
-            grads, opt_state, eqx.filter(hyper, eqx.is_array)
+            grads, opt_state, eqx.filter(hyper, eqx.is_inexact_array)
         )
         hyper = eqx.apply_updates(hyper, updates)
 

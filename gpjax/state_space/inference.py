@@ -5,6 +5,8 @@ See plans/2026-04-21-state-space-gps-design.md §Stage 2 and §Stage 3.
 
 from __future__ import annotations
 
+import functools
+
 import jax
 import jax.numpy as jnp
 
@@ -95,6 +97,43 @@ def _sqrt_update(
         + (innovation / innovation_stddev) ** 2
     )
     return mean_updated, L_updated, log_likelihood_increment
+
+
+def _filter_step(sde, sigma_eff, carry, scan_input):
+    """One ``lax.scan`` step of the square-root Kalman filter.
+
+    Predicts from ``carry = (mean, L)``, then updates if the step is observed.
+    Returns the updated ``(mean, L)`` and the per-step output
+    ``(mean_updated, L_updated, mean_predicted, log_likelihood_increment)``.
+    """
+    mean_prev, L_prev = carry
+    time_step, observation, observation_flag = scan_input
+
+    transition_matrix, L_Q = sde.discretise(time_step)
+    mean_predicted, L_predicted = _sqrt_predict(
+        mean_prev, L_prev, transition_matrix, L_Q
+    )
+
+    def do_update(args):
+        mean, L = args
+        return _sqrt_update(mean, L, observation, sde.observation_matrix, sigma_eff)
+
+    def skip_update(args):
+        mean, L = args
+        return mean, L, jnp.asarray(0.0)
+
+    mean_updated, L_updated, log_likelihood_increment = jax.lax.cond(
+        observation_flag,
+        do_update,
+        skip_update,
+        (mean_predicted, L_predicted),
+    )
+    return (mean_updated, L_updated), (
+        mean_updated,
+        L_updated,
+        mean_predicted,
+        log_likelihood_increment,
+    )
 
 
 def _resolve_chunk_size(num_steps: int, chunk_size: int | None) -> int:
@@ -195,31 +234,12 @@ def kalman_filter(
 
     mean_init = jnp.zeros(sde.state_dim)
     L_init = sde.stationary_state_cov_sqrt
-    observation_matrix = sde.observation_matrix
 
     def step(carry, scan_input):
-        mean_prev, L_prev = carry
-        time_step, observation, observation_flag = scan_input
-
-        transition_matrix, L_Q = sde.discretise(time_step)
-        mean_pred, L_pred = _sqrt_predict(mean_prev, L_prev, transition_matrix, L_Q)
-
-        def do_update(args):
-            mean, L = args
-            return _sqrt_update(mean, L, observation, observation_matrix, sigma_eff)
-
-        def skip_update(args):
-            mean, L = args
-            return mean, L, jnp.asarray(0.0)
-
-        mean_new, L_new, log_likelihood_increment = jax.lax.cond(
-            observation_flag,
-            do_update,
-            skip_update,
-            (mean_pred, L_pred),
+        new_carry, (*_, log_likelihood_increment) = _filter_step(
+            sde, sigma_eff, carry, scan_input
         )
-
-        return (mean_new, L_new), log_likelihood_increment
+        return new_carry, log_likelihood_increment
 
     @jax.checkpoint
     def inner_scan(initial_carry, chunk_inputs):
@@ -258,11 +278,9 @@ def _sqrt_filter_forward(
       filtered covariance square-roots
     - ``means_predicted``      -- shape ``(num_steps, state_dim)``, the
       one-step-ahead predicted means at each scan step
-    - ``Ls_predicted``         -- shape ``(num_steps, state_dim, state_dim)``,
-      the one-step-ahead predicted covariance square-roots
 
     plus the scalar log-likelihood. The smoother's backward recursion uses the
-    filtered state at index ``i`` together with the predicted state at index
+    filtered state at index ``i`` together with the predicted mean at index
     ``i + 1`` (i.e. the forward predict from ``i`` to ``i + 1``).
 
     Implementation: a single ``lax.scan`` (no chunking) with a richer per-step
@@ -273,50 +291,13 @@ def _sqrt_filter_forward(
     """
     mean_init = jnp.zeros(sde.state_dim)
     L_init = sde.stationary_state_cov_sqrt
-    observation_matrix = sde.observation_matrix
-
-    def step(carry, scan_input):
-        mean_prev, L_prev = carry
-        time_step, observation, observation_flag = scan_input
-
-        transition_matrix, L_Q = sde.discretise(time_step)
-        mean_predicted, L_predicted = _sqrt_predict(
-            mean_prev, L_prev, transition_matrix, L_Q
-        )
-
-        def do_update(args):
-            mean, L = args
-            return _sqrt_update(mean, L, observation, observation_matrix, sigma_eff)
-
-        def skip_update(args):
-            mean, L = args
-            return mean, L, jnp.asarray(0.0)
-
-        mean_updated, L_updated, log_likelihood_increment = jax.lax.cond(
-            observation_flag,
-            do_update,
-            skip_update,
-            (mean_predicted, L_predicted),
-        )
-        return (mean_updated, L_updated), (
-            mean_updated,
-            L_updated,
-            mean_predicted,
-            L_predicted,
-            log_likelihood_increment,
-        )
-
+    step = functools.partial(_filter_step, sde, sigma_eff)
     scan_inputs = (time_steps, centred_targets, is_observed)
-    _, outputs = jax.lax.scan(step, (mean_init, L_init), scan_inputs)
-    (
-        means_updated,
-        Ls_updated,
-        means_predicted,
-        Ls_predicted,
-        log_likelihood_increments,
-    ) = outputs
+    _, (means_updated, Ls_updated, means_predicted, log_likelihood_increments) = (
+        jax.lax.scan(step, (mean_init, L_init), scan_inputs)
+    )
     return (
-        (means_updated, Ls_updated, means_predicted, Ls_predicted),
+        (means_updated, Ls_updated, means_predicted),
         jnp.sum(log_likelihood_increments),
     )
 
@@ -369,12 +350,6 @@ def rts_smoother(sde, forward_outputs, time_steps, *, return_gains: bool = False
     mean recursion is unchanged. The last step has no future, so its smoothed
     state equals its filtered state.
 
-    ``Ls_predicted`` from ``forward_outputs`` is unused: the pre-array above
-    reconstructs the equivalent quantity (``R_11``) itself from
-    ``sde.discretise(time_step_next)``, exactly as the covariance-form
-    implementation already recomputed ``transition_matrix_next`` rather than
-    threading it through from the forward pass.
-
     The per-step gains :math:`G_i` are already computed inside the backward
     scan to produce :math:`P^{\text{smooth}}_i`; ``return_gains`` just adds
     them to the scan's output rather than discarding them, at no extra
@@ -389,8 +364,8 @@ def rts_smoother(sde, forward_outputs, time_steps, *, return_gains: bool = False
     Args:
         sde (LinearSDE): State-space SDE used in the forward pass;
             ``sde.discretise(dt)`` is called once per backward step.
-        forward_outputs (tuple): Quadruple
-            ``(means_updated, Ls_updated, means_predicted, Ls_predicted)``
+        forward_outputs (tuple): Triple
+            ``(means_updated, Ls_updated, means_predicted)``
             as returned by :func:`_sqrt_filter_forward`.
         time_steps (Float[Array, "num_train"]): Same ``time_steps`` that drove
             the forward pass; ``time_steps[i+1]`` is the inter-step ``dt``
@@ -412,7 +387,7 @@ def rts_smoother(sde, forward_outputs, time_steps, *, return_gains: bool = False
 
     See plans/2026-04-21-state-space-gps-design.md §Stage 3.
     """
-    means_updated, Ls_updated, means_predicted, _ = forward_outputs
+    means_updated, Ls_updated, means_predicted = forward_outputs
 
     def backward_step(carry, scan_input):
         mean_smoothed_next, L_smoothed_next = carry

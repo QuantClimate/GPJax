@@ -116,14 +116,11 @@ dev = [
   "ruff>=0.6",
   # Runs the hooks in .pre-commit-config.yaml before each commit.
   "prek>=0.5.10",
-  "interrogate>=1.5.0",
-  "codespell>=2.2.4",
   "pytest>=7.2.2",
   "pytest-cov>=4.0.0",
   "pytest-pretty>=1.1.1",
   "pytest-xdist>=3.2.1",
   "coverage>=7.2.2",
-  "absolufy-imports>=0.3.1",
   "xdoctest>=1.1.1",
   "mktestdocs>=0.2.1",
   "networkx",
@@ -134,7 +131,6 @@ dev = [
   # (tests/conftest.py and `poe test`). ty cannot check shapes. Dev only:
   # installing GPJax does not install beartype.
   "beartype>=0.20",
-  "pytest-beartype",
   "poethepoet>=0.37.0",
   "twine>=6.2.0",
   "hypothesis>=6.148.2",
@@ -479,18 +475,3 @@ convention = "google"
 # A test shows its values as literals, so a number in a comparison is fine.
 "tests/**" = ["F722", "PLR0917", "PLR2004", "PLW0108", "RUF002", "RUF003"]
 "skgp/tests/**" = ["PLR0917", "PLR2004"]
-
-[tool.interrogate]
-ignore-init-method = true
-ignore-init-module = true
-fail-under = 64
-exclude = [
-  "setup.py",
-  "docs",
-  "tests",
-  "gpjax/__init__.py",
-  "gpjax/citation.py",
-]
-verbose = 2
-quiet = false
-color = true
