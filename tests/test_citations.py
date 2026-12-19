@@ -2,6 +2,9 @@ from jax import config
 
 config.update("jax_enable_x64", True)
 
+import jax.numpy as jnp
+import pytest
+
 from gpjax.citation import (
     AbstractCitation,
     NullCitation,
@@ -20,8 +23,6 @@ from gpjax.kernels import (
     Matern52,
 )
 from gpjax.likelihoods import HeteroscedasticGaussian
-import jax.numpy as jnp
-import pytest
 
 
 def _check_no_fallback(citation: AbstractCitation):

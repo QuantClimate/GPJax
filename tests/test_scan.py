@@ -1,10 +1,11 @@
 """Tests for gpjax.scan module (vscan)."""
 
-from gpjax.scan import vscan
 import jax
 import jax.numpy as jnp
 import jax.random as jr
 import pytest
+
+from gpjax.scan import vscan
 
 
 def _cumsum_fn(carry, x):

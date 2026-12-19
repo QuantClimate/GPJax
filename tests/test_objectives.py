@@ -1,4 +1,13 @@
 import equinox as eqx
+import jax
+from jax import config
+import jax.numpy as jnp
+import jax.random as jr
+import jax.scipy as jsp
+import jax.tree_util as jtu
+import numpy as np
+import pytest
+
 import gpjax as gpx
 from gpjax.dataset import Dataset
 from gpjax.gps import Prior
@@ -21,15 +30,6 @@ from gpjax.parameters import (
     val,
 )
 from gpjax.variational_families import DualVariationalGaussian
-import jax
-from jax import config
-import jax.numpy as jnp
-import jax.random as jr
-import jax.scipy as jsp
-import jax.tree_util as jtu
-import numpy as np
-import pytest
-
 from tests._categorical_helpers import (
     three_class_data,
     whitened_family,
@@ -367,12 +367,13 @@ def test_conjugate_loocv_multioutput_matches_brute_force():
     r"""Multi-output LOOCV (leave-one-scalar-out on the flattened NP system)
     must match an independent brute-force reference that drops row/col i from
     Sigma and re-solves.  The scalar-noise/raw-y bug mis-scores this."""
+    import numpyro.distributions as npd
+
     from gpjax.kernels.multioutput.icm import ICMKernel
     from gpjax.kernels.stationary import RBF
     from gpjax.likelihoods import MultiOutputGaussian
     from gpjax.mean_functions import Zero
     from gpjax.parameters import CoregionalizationMatrix
-    import numpyro.distributions as npd
 
     key = jr.key(0)
     N, P = 6, 2

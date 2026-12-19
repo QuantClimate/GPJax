@@ -16,6 +16,22 @@
 from collections.abc import Callable
 
 import equinox as eqx
+import jax
+from jax import config
+import jax.numpy as jnp
+import jax.random as jr
+import jax.scipy as jsp
+from jaxtyping import (
+    Array,
+    Float,
+)
+import lineax as lx
+import networkx as nx
+import numpy as np
+import numpyro.distributions as npd
+from numpyro.distributions import Distribution as NumpyroDistribution
+import pytest
+
 import gpjax as gpx
 import gpjax.distributions
 from gpjax.gps import JointModel
@@ -34,22 +50,6 @@ from gpjax.variational_families import (
     VariationalGaussian,
     WhitenedVariationalGaussian,
 )
-import jax
-from jax import config
-import jax.numpy as jnp
-import jax.random as jr
-import jax.scipy as jsp
-from jaxtyping import (
-    Array,
-    Float,
-)
-import lineax as lx
-import networkx as nx
-import numpy as np
-import numpyro.distributions as npd
-from numpyro.distributions import Distribution as NumpyroDistribution
-import pytest
-
 from tests._categorical_helpers import (
     whitened_family,
     zero_mean_rbf_prior,

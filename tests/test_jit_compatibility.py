@@ -20,16 +20,17 @@ linalg operators) produce identical results with and without
 ``jax.jit``.
 """
 
-from gpjax.dataset import Dataset
-from gpjax.gps import Prior
-from gpjax.kernels.stationary import RBF, Matern32
-from gpjax.likelihoods import Gaussian
-from gpjax.mean_functions import Constant
 import jax
 from jax import config
 import jax.numpy as jnp
 import lineax as lx
 import pytest
+
+from gpjax.dataset import Dataset
+from gpjax.gps import Prior
+from gpjax.kernels.stationary import RBF, Matern32
+from gpjax.likelihoods import Gaussian
+from gpjax.mean_functions import Constant
 
 config.update("jax_enable_x64", True)
 

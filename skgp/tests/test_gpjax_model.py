@@ -1,11 +1,11 @@
 import warnings
 
-import gpjax as gpx
 import jax
 import jax.numpy as jnp
 import polars as pl
 import pytest
 
+import gpjax as gpx
 from skgp import GPRegressor, SparseGPRegressor
 
 # Five rows already at mean 0 and standard deviation 1 in both columns, which is the scale skgp

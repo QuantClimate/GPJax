@@ -5,9 +5,10 @@
 three-class data, prior and whitened family. They are written once here.
 """
 
-import gpjax as gpx
 import jax.numpy as jnp
 import jax.random as jr
+
+import gpjax as gpx
 
 NUM_CLASSES = 3
 

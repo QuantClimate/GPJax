@@ -20,17 +20,6 @@ differs.
 
 from __future__ import annotations
 
-import gpjax as gpx
-from gpjax import objectives
-from gpjax.dataset import Dataset
-from gpjax.likelihoods import HeteroscedasticGaussian
-from gpjax.variational_families import (
-    CollapsedVariationalGaussian,
-    DualVariationalGaussian,
-    HeteroscedasticVariationalFamily,
-    VariationalGaussian,
-    WhitenedVariationalGaussian,
-)
 import jax.numpy as jnp
 import jax.random as jr
 
@@ -41,6 +30,17 @@ from benchmarks._setup import (
     SVGP_BATCH_SIZES,
     make_shared_dataset,
     realise,
+)
+import gpjax as gpx
+from gpjax import objectives
+from gpjax.dataset import Dataset
+from gpjax.likelihoods import HeteroscedasticGaussian
+from gpjax.variational_families import (
+    CollapsedVariationalGaussian,
+    DualVariationalGaussian,
+    HeteroscedasticVariationalFamily,
+    VariationalGaussian,
+    WhitenedVariationalGaussian,
 )
 
 

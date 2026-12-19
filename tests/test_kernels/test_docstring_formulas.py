@@ -21,6 +21,10 @@ covariance itself is correct.
 
 from itertools import pairwise
 
+from jax import config
+import jax.numpy as jnp
+import pytest
+
 from gpjax.kernels.stationary import (
     RBF,
     Matern12,
@@ -30,9 +34,6 @@ from gpjax.kernels.stationary import (
     PoweredExponential,
     RationalQuadratic,
 )
-from jax import config
-import jax.numpy as jnp
-import pytest
 
 # Enable Float64 for more stable matrix inversions.
 config.update("jax_enable_x64", True)

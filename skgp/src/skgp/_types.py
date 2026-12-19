@@ -6,11 +6,12 @@ A type alias lives here and nowhere else; classes live with the code that uses t
 from collections.abc import Callable, Iterable, Mapping
 from typing import Annotated, Any, Literal
 
-from gpjax.kernels import AbstractKernel
-from gpjax.mean_functions import AbstractMeanFunction
 import narwhals.stable.v2 as nw
 import numpy as np
 from pydantic import BeforeValidator, Field
+
+from gpjax.kernels import AbstractKernel
+from gpjax.mean_functions import AbstractMeanFunction
 
 
 def _as_python_int(value: object) -> object:

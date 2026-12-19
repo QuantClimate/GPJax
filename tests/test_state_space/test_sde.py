@@ -4,6 +4,14 @@ See plans/2026-04-21-state-space-gps-design.md §Core types.
 """
 
 import equinox as eqx
+import jax
+import jax.numpy as jnp
+import jax.scipy.linalg as jsl
+import numpy as np
+import pytest
+import scipy.linalg
+import scipy.special
+
 from gpjax.state_space.sde import (
     LinearSDE,
     Matern12SDE,
@@ -13,13 +21,6 @@ from gpjax.state_space.sde import (
     SumSDE,
     TruncatedPeriodicSDE,
 )
-import jax
-import jax.numpy as jnp
-import jax.scipy.linalg as jsl
-import numpy as np
-import pytest
-import scipy.linalg
-import scipy.special
 
 
 def _trivial_matern12_sde(lengthscale=1.0, variance=1.0):

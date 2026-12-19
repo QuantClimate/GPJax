@@ -7,16 +7,17 @@ from __future__ import annotations
 
 import warnings
 
-import gpjax as gpx
-from gpjax.state_space.gps import StateSpacePrior
-from gpjax.state_space.inference import kalman_filter
-from gpjax.state_space.kernels import TruncatedPeriodic
-from gpjax.state_space.objectives import state_space_mll
 import jax
 import jax.numpy as jnp
 import jax.random as jr
 import numpy as np
 import pytest
+
+import gpjax as gpx
+from gpjax.state_space.gps import StateSpacePrior
+from gpjax.state_space.inference import kalman_filter
+from gpjax.state_space.kernels import TruncatedPeriodic
+from gpjax.state_space.objectives import state_space_mll
 
 
 @pytest.mark.slow

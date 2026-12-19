@@ -651,10 +651,11 @@ class TestOILMMMLL:
 
     def test_small_scale_brute_force(self):
         """For tiny problem, verify against brute-force MOGP MLL."""
+        import paramax
+
         import gpjax as gpx
         from gpjax.models.oilmm import OILMMModel, oilmm_mll
         from gpjax.parameters import PositiveReal
-        import paramax
 
         key = jax.random.PRNGKey(789)
         n, p, m = 5, 3, 2
@@ -809,9 +810,10 @@ class TestKernelIndependence:
 
     def test_wrong_kernel_list_length_raises(self):
         """Passing wrong number of kernels raises ValueError."""
+        import pytest
+
         import gpjax as gpx
         from gpjax.models.oilmm import OILMMModel
-        import pytest
 
         key = jax.random.PRNGKey(456)
         kernels = [gpx.kernels.RBF(), gpx.kernels.Matern52()]
@@ -1037,9 +1039,10 @@ def test_create_oilmm_from_data_gives_a_correct_gradient_for_U_latent():
 def test_oilmm_predict_diagonal_returns_diagonal_operator():
     """The diagonal predict branch must return a DiagonalLinearOperator, not
     a densified MatrixLinearOperator."""
+    import lineax as lx
+
     import gpjax as gpx
     from gpjax.models.oilmm import OILMMModel
-    import lineax as lx
 
     key = jax.random.PRNGKey(99)
     model = OILMMModel(
@@ -1073,9 +1076,10 @@ def test_oilmm_predict_default_covariance_is_diagonal():
     dense joint covariance is O(m n^2 p^2) and forfeits OILMM's O(mn^3 + nmp)
     scaling, so the cheap marginal-variance path must be the default rather
     than an opt-in."""
+    import lineax as lx
+
     import gpjax as gpx
     from gpjax.models.oilmm import OILMMModel
-    import lineax as lx
 
     key = jax.random.PRNGKey(17)
     model = OILMMModel(

@@ -16,6 +16,16 @@
 import sys
 
 import equinox as eqx
+import jax.numpy as jnp
+import jax.random as jr
+import jax.tree_util as jtu
+import numpy as np
+import optax as ox
+import paramax
+import pytest
+import scipy
+from scipy.optimize import OptimizeResult
+
 import gpjax as gpx
 from gpjax.dataset import Dataset
 from gpjax.fit import (
@@ -56,16 +66,6 @@ from gpjax.variational_families import (
     GraphVariationalGaussian,
     VariationalGaussian,
 )
-import jax.numpy as jnp
-import jax.random as jr
-import jax.tree_util as jtu
-import numpy as np
-import optax as ox
-import paramax
-import pytest
-import scipy
-from scipy.optimize import OptimizeResult
-
 from tests._categorical_helpers import (
     three_class_data,
     whitened_family,

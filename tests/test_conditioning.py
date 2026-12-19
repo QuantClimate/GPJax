@@ -41,6 +41,13 @@ from typing import (
 )
 
 import equinox as eqx
+import jax
+import jax.numpy as jnp
+import jax.random as jr
+import networkx as nx
+import numpy as np
+import pytest
+
 import gpjax as gpx
 from gpjax.conditioning import (
     CollapsedPosterior,
@@ -69,13 +76,6 @@ from gpjax.variational_families import (
     VariationalGaussian,
     WhitenedVariationalGaussian,
 )
-import jax
-import jax.numpy as jnp
-import jax.random as jr
-import networkx as nx
-import numpy as np
-import pytest
-
 from tests._categorical_helpers import (
     three_class_data,
     whitened_family,
