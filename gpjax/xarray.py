@@ -887,11 +887,248 @@ def _as_float(values: np.ndarray, description: str) -> np.ndarray:
     )
 
 
+@dataclass(frozen=True)
+class SpatioTemporalGridSpec:
+    r"""Labelled space-time grid metadata for :class:`~gpjax.state_space.SpatioTemporalVariationalGaussian`.
+
+    Records the time dimension, optional ``datetime64`` origin, spatial input
+    names, spatial dims, and fitted spatial :class:`InputTransform` instances so
+    predictions on new grids return labelled ``xarray.Dataset`` objects.
+    """
+
+    target_name: str
+    time_dim: str
+    spatial_names: tuple[str, ...]
+    spatial_dims: tuple[str, ...]
+    spatial_shape: tuple[int, ...]
+    time_origin: np.datetime64 | None
+    transforms: tuple[InputTransform, ...]
+    time_coords: xr.DataArray
+    spatial_coords: dict[tp.Hashable, xr.DataArray]
+
+    def _encode_time(self, time_coord: xr.DataArray) -> np.ndarray:
+        time_origins = (
+            {self.time_dim: self.time_origin} if self.time_origin is not None else {}
+        )
+        return _encode(self.time_dim, np.asarray(time_coord.values), time_origins)
+
+    def _encode_space(
+        self, dataset: xr.Dataset
+    ) -> tuple[
+        np.ndarray, tuple[str, ...], tuple[int, ...], dict[tp.Hashable, xr.DataArray]
+    ]:
+        spatial_vars = _resolve(dataset, self.spatial_names)
+        # Preserve spatial dimension ordering from the dataset's spatial variables.
+        spatial_dims = tuple(
+            dim
+            for dim in dataset.dims
+            if dim != self.time_dim and any(dim in var.dims for var in spatial_vars)
+        )
+        if not spatial_dims:
+            raise ValueError(
+                f"No spatial dimensions found for spatial_inputs={list(self.spatial_names)}."
+            )
+        spatial_shape = tuple(int(dataset.sizes[dim]) for dim in spatial_dims)
+        template = xr.DataArray(
+            np.empty(spatial_shape, dtype=np.float64), dims=spatial_dims
+        )
+        raw_space = _input_matrix(spatial_vars, template, spatial_dims, {})
+        columns = {
+            name: raw_space[:, idx] for idx, name in enumerate(self.spatial_names)
+        }
+        transformed = _apply(self.transforms, columns)
+        encoded_space = np.column_stack(list(transformed.values()))
+        coords = _grid_coords(dataset, spatial_dims)
+        return encoded_space, spatial_dims, spatial_shape, coords
+
+    def to_xarray(
+        self,
+        mean_grid: Array,
+        variance_grid: Array,
+        *,
+        time_coords: xr.DataArray | None = None,
+        spatial_dims: tuple[str, ...] | None = None,
+        spatial_shape: tuple[int, ...] | None = None,
+        spatial_coords: dict[tp.Hashable, xr.DataArray] | None = None,
+    ) -> xr.Dataset:
+        """Wrap ``(T, R)`` predictive arrays into a labelled ``xr.Dataset``."""
+        t_coord = self.time_coords if time_coords is None else time_coords
+        s_dims = self.spatial_dims if spatial_dims is None else spatial_dims
+        s_shape = self.spatial_shape if spatial_shape is None else spatial_shape
+        s_coords = self.spatial_coords if spatial_coords is None else spatial_coords
+
+        dims = (self.time_dim, *s_dims)
+        full_shape = (int(t_coord.size), *s_shape)
+        coords: dict[tp.Hashable, tp.Any] = {self.time_dim: t_coord, **s_coords}
+
+        mean_arr = np.asarray(mean_grid).reshape(full_shape)
+        var_arr = np.asarray(variance_grid).reshape(full_shape)
+        return xr.Dataset(
+            {
+                "mean": (dims, mean_arr),
+                "variance": (dims, var_arr),
+            },
+            coords=coords,
+        )
+
+    def predict(
+        self,
+        posterior: tp.Any,
+        grid: xr.Dataset | xr.DataArray,
+    ) -> xr.Dataset:
+        """Predict on ``grid`` using ``posterior.predict_grid`` and return an ``xr.Dataset``."""
+        ds = _as_dataset(grid) if isinstance(grid, xr.DataArray) else grid
+        if self.time_dim not in ds.coords and self.time_dim not in ds.variables:
+            raise ValueError(
+                f"time_dim {self.time_dim!r} not found in prediction grid."
+            )
+        time_coord = ds[self.time_dim]
+        test_times = jnp.asarray(self._encode_time(time_coord))
+        space_arr, s_dims, s_shape, s_coords = self._encode_space(ds)
+        test_space = jnp.asarray(space_arr)
+
+        mean_grid, var_grid = posterior.predict_grid(test_times, test_space)
+        return self.to_xarray(
+            mean_grid,
+            var_grid,
+            time_coords=time_coord,
+            spatial_dims=s_dims,
+            spatial_shape=s_shape,
+            spatial_coords=s_coords,
+        )
+
+
+def from_xarray_spatiotemporal(
+    dataset: xr.Dataset | xr.DataArray,
+    *,
+    target: str | None = None,
+    time_dim: str = "time",
+    spatial_inputs: tp.Sequence[str],
+    transforms: tp.Sequence[InputTransform] = (),
+) -> tuple[tp.Any, SpatioTemporalGridSpec]:
+    r"""Convert a gridded space-time ``xarray`` object into a :class:`~gpjax.state_space.SpatioTemporalDataset`.
+
+    Preserves the time axis as ``time_grid`` (encoding ``datetime64`` values
+    as days since the earliest timestamp), encodes ``spatial_inputs`` with any
+    supplied :class:`InputTransform` instances, and maps ``NaN`` target cells
+    to ``mask = False`` so missing data requires no manual dropping.
+
+    Args:
+        dataset: Gridded ``xr.Dataset`` or named ``xr.DataArray``.
+        target: Name of the target variable in ``dataset`` (inferred when a
+            named ``xr.DataArray`` is passed).
+        time_dim: Name of the temporal coordinate and dimension (default ``"time"``).
+        spatial_inputs: Names of the spatial coordinate or variable columns.
+        transforms: Optional spatial :class:`InputTransform` instances fitted
+            on the valid spatial coordinates.
+
+    Returns:
+        tuple: ``(st_dataset, spec)`` where ``st_dataset`` is a
+            :class:`~gpjax.state_space.SpatioTemporalDataset` and ``spec`` is a
+            :class:`SpatioTemporalGridSpec`.
+    """
+    from gpjax.state_space.spatiotemporal import SpatioTemporalDataset
+
+    if isinstance(dataset, xr.DataArray):
+        ds = _as_dataset(dataset)
+        target_name = str(dataset.name) if target is None else target
+    else:
+        ds = dataset
+        if target is None:
+            raise ValueError("target must be specified when passing an xr.Dataset.")
+        target_name = target
+
+    if target_name not in ds.data_vars:
+        raise ValueError(
+            f"target {target_name!r} not found in dataset variables "
+            f"{sorted(map(str, ds.data_vars))}."
+        )
+    target_var = ds[target_name]
+    if time_dim not in target_var.dims:
+        raise ValueError(
+            f"time_dim {time_dim!r} is not a dimension of target {target_name!r} "
+            f"(dims: {target_var.dims})."
+        )
+    if not spatial_inputs:
+        raise ValueError("spatial_inputs must name at least one spatial coordinate.")
+
+    # Sort along time_dim so time_grid is guaranteed non-decreasing.
+    ds_sorted = ds.sortby(time_dim)
+    target_sorted = ds_sorted[target_name]
+    time_coord = ds_sorted[time_dim]
+    raw_times = np.asarray(time_coord.values)
+    time_origin = (
+        _earliest(raw_times) if np.issubdtype(raw_times.dtype, np.datetime64) else None
+    )
+    time_origins = {time_dim: time_origin} if time_origin is not None else {}
+    encoded_times = _encode(time_dim, raw_times, time_origins)
+
+    spatial_names = tuple(spatial_inputs)
+    spatial_vars = _resolve(ds_sorted, spatial_names)
+    spatial_dims = tuple(dim for dim in target_sorted.dims if dim != time_dim)
+    if not spatial_dims:
+        raise ValueError(
+            f"target {target_name!r} must have at least one spatial dimension "
+            f"in addition to {time_dim!r}."
+        )
+    spatial_shape = tuple(int(target_sorted.sizes[dim]) for dim in spatial_dims)
+    spatial_template = xr.DataArray(
+        np.empty(spatial_shape, dtype=np.float64), dims=spatial_dims
+    )
+    raw_space = _input_matrix(spatial_vars, spatial_template, spatial_dims, {})
+
+    # Fit spatial transforms on the unique spatial coordinates.
+    columns = {name: raw_space[:, idx] for idx, name in enumerate(spatial_names)}
+    fitted_transforms: list[InputTransform] = []
+    for transform in transforms:
+        fitted = transform.fit(columns)
+        columns = fitted(columns)
+        fitted_transforms.append(fitted)
+    encoded_space = np.column_stack(list(columns.values()))
+
+    n_t = int(encoded_times.shape[0])
+    n_r = int(encoded_space.shape[0])
+    target_vals = _as_float(
+        np.asarray(target_sorted.transpose(time_dim, *spatial_dims).values),
+        f"target {target_name!r}",
+    ).reshape(n_t, n_r)
+
+    valid_space = np.all(np.isfinite(encoded_space), axis=1)
+    valid_time = np.isfinite(encoded_times)
+    mask = np.isfinite(target_vals) & valid_space[None, :] & valid_time[:, None]
+    clean_targets = np.where(mask, target_vals, 0.0)[:, :, None]
+    clean_space = np.where(valid_space[:, None], encoded_space, 0.0)
+    spatial_grid = np.broadcast_to(
+        clean_space[None, :, :], (n_t, n_r, clean_space.shape[1])
+    ).copy()
+
+    st_data = SpatioTemporalDataset(
+        time_grid=jnp.asarray(encoded_times),
+        spatial_inputs=jnp.asarray(spatial_grid),
+        targets=jnp.asarray(clean_targets),
+        mask=jnp.asarray(mask, dtype=bool),
+    )
+    spec = SpatioTemporalGridSpec(
+        target_name=target_name,
+        time_dim=time_dim,
+        spatial_names=spatial_names,
+        spatial_dims=spatial_dims,
+        spatial_shape=spatial_shape,
+        time_origin=time_origin,
+        transforms=tuple(fitted_transforms),
+        time_coords=time_coord,
+        spatial_coords=_grid_coords(ds_sorted, spatial_dims),
+    )
+    return st_data, spec
+
+
 __all__ = [
     "Cyclic",
     "GridSpec",
     "InputTransform",
+    "SpatioTemporalGridSpec",
     "Standardise",
     "UnitSphere",
     "from_xarray",
+    "from_xarray_spatiotemporal",
 ]

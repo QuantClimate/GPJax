@@ -121,8 +121,8 @@ def pull_auto_mpg() -> None:
 # xarray_workflow — NCEP-NCAR Reanalysis 1 temperature anomaly for 2024.       #
 # --------------------------------------------------------------------------- #
 NCEP_URL = (
-    "https://psl.noaa.gov/thredds/fileServer/Datasets/ncep.reanalysis/"
-    "Monthlies/surface/air.mon.mean.nc"
+    "https://downloads.psl.noaa.gov/Datasets/ncep.reanalysis.derived/"
+    "surface/air.mon.mean.nc"
 )
 
 
@@ -189,9 +189,61 @@ def pull_ncep_anomaly(nc_path: Path | None = None) -> None:
     print(f"  wrote {path.name}: {dict(dataset.sizes)}")
 
 
+def pull_ncep_monthly_anomaly(nc_path: Path | None = None) -> None:
+    """Save 2022-2024 monthly NCEP anomalies on a 5-degree global grid."""
+    print("spatiotemporal_gp: NCEP-NCAR Reanalysis 1 monthly anomalies, 2022-2024")
+    import xarray as xr
+
+    with tempfile.TemporaryDirectory() as tmp:
+        if nc_path is None:
+            nc_path = Path(tmp) / "air.mon.mean.nc"
+            _download_resumable(NCEP_URL, nc_path)
+        with xr.open_dataset(nc_path, engine="h5netcdf") as monthly:
+            air = monthly["air"].load()
+
+    climatology = (
+        air.sel(time=slice("1991-01-01", "2020-12-31"))
+        .groupby("time.month")
+        .mean("time")
+    )
+    recent = air.sel(time=slice("2022-01-01", "2024-12-31"))
+    anomaly = recent.groupby("time.month") - climatology
+    anomaly = anomaly.drop_vars("month", errors="ignore")
+    anomaly = anomaly.assign_coords(lon=(anomaly["lon"] + 180.0) % 360.0 - 180.0)
+    anomaly = anomaly.sortby(["time", "lat", "lon"])
+    anomaly = anomaly.isel(lat=slice(0, None, 2), lon=slice(0, None, 2)).astype(
+        "float32"
+    )
+    anomaly.attrs = {
+        "long_name": "Monthly near-surface air temperature anomaly",
+        "units": "K",
+        "cell_methods": (
+            "time: mean (2022-2024 monthly anomaly relative to 1991-2020 monthly mean)"
+        ),
+    }
+    anomaly["lat"].attrs = {"standard_name": "latitude", "units": "degrees_north"}
+    anomaly["lon"].attrs = {"standard_name": "longitude", "units": "degrees_east"}
+    dataset = anomaly.to_dataset(name="tas_anomaly")
+    dataset.attrs = {
+        "title": "2022-2024 monthly near-surface air temperature anomaly (5-degree global grid)",
+        "source": "NCEP-NCAR Reanalysis 1, monthly air.sig995 (air.mon.mean.nc)",
+        "references": "Kalnay et al. (1996), doi:10.1175/1520-0477(1996)077<0437:TNYRP>2.0.CO;2",
+        "acknowledgement": (
+            "NCEP-NCAR Reanalysis 1 data provided by the NOAA PSL, Boulder, "
+            "Colorado, USA, from their website at https://psl.noaa.gov"
+        ),
+        "history": "Monthly means 2022-2024 minus 1991-2020 calendar-month mean, subsampled to 5 deg.",
+        "Conventions": "CF-1.8",
+    }
+    path = HERE / "ncep_air_monthly_anomaly_2022_2024.nc"
+    dataset.to_netcdf(path, engine="scipy", format="NETCDF3_64BIT")
+    print(f"  wrote {path.name}: {dict(dataset.sizes)}")
+
+
 if __name__ == "__main__":
     pull_mauna_loa_co2()
     pull_gulf_velocities()
     pull_auto_mpg()
     pull_ncep_anomaly()
+    pull_ncep_monthly_anomaly()
     print("\nDone.")
