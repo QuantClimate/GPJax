@@ -178,6 +178,7 @@ examples/barycentres
 examples/graph_kernels
 examples/heteroscedastic_inference
 examples/infilling_surface_temperature
+examples/spatiotemporal_gp
 examples/multioutput
 examples/oak
 examples/oceanmodelling
