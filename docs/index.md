@@ -166,6 +166,7 @@ examples/uncollapsed_vi
 examples/natgrads
 examples/dual_svgp
 examples/state_space_gps
+examples/state_space_cvi
 examples/oilmm
 ```
 

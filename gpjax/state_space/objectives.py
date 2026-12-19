@@ -140,7 +140,15 @@ def markov_elbo(
     expected_ll = likelihood.expected_log_likelihood(
         data.y, means, variances, key=key
     ).reshape(-1)
-    if observation_mask is not None:
-        mask = jnp.asarray(observation_mask, dtype=bool).reshape(-1)
+    effective_mask = observation_mask
+    family_mask = getattr(variational_family, "observation_mask", None)
+    if family_mask is not None:
+        effective_mask = (
+            family_mask
+            if effective_mask is None
+            else (jnp.asarray(effective_mask, dtype=bool) & family_mask)
+        )
+    if effective_mask is not None:
+        mask = jnp.asarray(effective_mask, dtype=bool).reshape(-1)
         expected_ll = jnp.where(mask, expected_ll, jnp.zeros_like(expected_ll))
     return jnp.sum(expected_ll) - kl
