@@ -79,8 +79,9 @@ class Matern12SDE(LinearSDE):
         )
 
     def discretise(self, time_step):
-        eye = jnp.eye(1)
-        zeros = jnp.zeros((1, 1))
+        dtype = jnp.result_type(time_step, self.lengthscale, self.variance)
+        eye = jnp.eye(1, dtype=dtype)
+        zeros = jnp.zeros((1, 1), dtype=dtype)
 
         def zero_dt(_):
             return eye, zeros
@@ -90,7 +91,9 @@ class Matern12SDE(LinearSDE):
             L_Q_scalar = jnp.sqrt(
                 self.variance * -jnp.expm1(-2.0 * dt / self.lengthscale)
             )
-            return jnp.array([[A_scalar]]), jnp.array([[L_Q_scalar]])
+            return jnp.array([[A_scalar]], dtype=dtype), jnp.array(
+                [[L_Q_scalar]], dtype=dtype
+            )
 
         return jax.lax.cond(time_step == 0.0, zero_dt, positive_dt, time_step)
 
@@ -175,8 +178,9 @@ class Matern32SDE(LinearSDE):
         )
 
     def discretise(self, time_step):
-        eye = jnp.eye(2)
-        zeros = jnp.zeros((2, 2))
+        dtype = jnp.result_type(time_step, self.lengthscale, self.variance)
+        eye = jnp.eye(2, dtype=dtype)
+        zeros = jnp.zeros((2, 2), dtype=dtype)
 
         def zero_dt(_):
             return eye, zeros
@@ -185,7 +189,9 @@ class Matern32SDE(LinearSDE):
             transition_matrix, process_noise_cov = _matern32_discrete_transition_and_q(
                 dt, self.lengthscale, self.variance
             )
-            return transition_matrix, _psd_sqrt(process_noise_cov)
+            return transition_matrix.astype(dtype), _psd_sqrt(process_noise_cov).astype(
+                dtype
+            )
 
         return jax.lax.cond(time_step == 0.0, zero_dt, positive_dt, time_step)
 
@@ -272,8 +278,9 @@ class Matern52SDE(LinearSDE):
         )
 
     def discretise(self, time_step):
-        eye = jnp.eye(3)
-        zeros = jnp.zeros((3, 3))
+        dtype = jnp.result_type(time_step, self.lengthscale, self.variance)
+        eye = jnp.eye(3, dtype=dtype)
+        zeros = jnp.zeros((3, 3), dtype=dtype)
 
         def zero_dt(_):
             return eye, zeros
@@ -282,7 +289,9 @@ class Matern52SDE(LinearSDE):
             transition_matrix, process_noise_cov = _matern52_discrete_transition_and_q(
                 dt, self.lengthscale, self.variance
             )
-            return transition_matrix, _psd_sqrt(process_noise_cov)
+            return transition_matrix.astype(dtype), _psd_sqrt(process_noise_cov).astype(
+                dtype
+            )
 
         return jax.lax.cond(time_step == 0.0, zero_dt, positive_dt, time_step)
 
