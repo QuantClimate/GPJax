@@ -14,6 +14,7 @@
    TruncatedPeriodic
    fit
    fit_lbfgs
+   fit_natgrads
    fit_scipy
    markov_elbo
    state_space_mll
