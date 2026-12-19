@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Multi-variable targets in `gpjax.xarray`**. `from_xarray` now accepts a
+  sequence of target variable names on the same grid (for example,
+  `target=["u10", "v10"]`), producing a multi-output `Dataset` with `y` of shape
+  `(N, P)`. `GridSpec` stores `targets`, `targets_attrs`, and `num_outputs`
+  while keeping `target` and `target_attrs` for single-target specs.
+  `GridSpec.to_xarray` (moments and joint samples) and `GridSpec.predict` (eager
+  NumPy and lazy Dask grids) map GPJax's blocked-order `(P * M,)` predictive
+  distributions back to per-target variables with each target's own attributes.
+
 - **`LowerTriangular.from_packed` and `LowerTriangular.identity`**
   ([#839](https://github.com/QuantClimate/GPJax/issues/839)). Construct a
   `LowerTriangular` directly from its packed unconstrained vector or as an
