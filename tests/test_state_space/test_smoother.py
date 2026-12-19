@@ -299,3 +299,50 @@ def test_psd_sqrt_handles_marginally_indefinite_where_cholesky_nans():
     psd_part = basis @ jnp.diag(jnp.clip(eigenvalues, 0.0)) @ basis.T
     # float64 round-trip; conftest enables x64
     assert jnp.allclose(psd_root @ psd_root.T, psd_part, atol=1e-10)
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+def test_smoother_per_step_sigma_matches_dense_heteroscedastic_posterior(dtype):
+    """Forward filter + RTS smoother with per-step sigma matches dense posterior."""
+    import jax
+    import jax.random as jr
+
+    n = 15
+    key = jr.key(23)
+    times = jnp.sort(jr.uniform(key, (n,), minval=0.0, maxval=5.0, dtype=dtype))
+    targets = jnp.cos(times).astype(dtype)
+    sigmas = jnp.linspace(0.05, 0.8, n, dtype=dtype)
+    # Mark one site as infinite-variance (unobserved).
+    sigmas_masked = sigmas.at[6].set(jnp.inf)
+
+    kernel = gpx.kernels.Matern32(
+        lengthscale=jnp.asarray(1.1, dtype=dtype),
+        variance=jnp.asarray(1.3, dtype=dtype),
+    )
+    sde = gpx.state_space.to_sde(kernel)
+    time_steps = jnp.concatenate([jnp.zeros(1, dtype=dtype), jnp.diff(times)])
+    is_observed = jnp.ones(n, dtype=bool)
+
+    forward_outputs, _ = _sqrt_filter_forward(
+        sde, targets, time_steps, is_observed, sigmas_masked
+    )
+    smoothed_means, smoothed_Ls = rts_smoother(sde, forward_outputs, time_steps)
+
+    H = sde.observation_matrix
+    ss_means = jnp.einsum("ij,nj->ni", H, smoothed_means).squeeze(-1)
+    ss_vars = jax.vmap(lambda L: (H @ (L @ L.T) @ H.T).squeeze())(smoothed_Ls)
+
+    # Dense reference over observed subset.
+    obs_idx = jnp.delete(jnp.arange(n), 6)
+    K_all = kernel.gram(times[:, None]).as_matrix().astype(dtype)
+    K_oo = K_all[jnp.ix_(obs_idx, obs_idx)] + jnp.diag(sigmas[obs_idx] ** 2)
+    K_ao = K_all[:, obs_idx]
+    L_oo = jnp.linalg.cholesky(K_oo)
+    alpha = jax.scipy.linalg.cho_solve((L_oo, True), targets[obs_idx])
+    dense_means = K_ao @ alpha
+    V = jax.scipy.linalg.solve_triangular(L_oo, K_ao.T, lower=True)
+    dense_vars = jnp.diag(K_all) - jnp.sum(V**2, axis=0)
+
+    tol = 1e-4 if dtype == jnp.float32 else 1e-8
+    np.testing.assert_allclose(np.asarray(ss_means), np.asarray(dense_means), atol=tol)
+    np.testing.assert_allclose(np.asarray(ss_vars), np.asarray(dense_vars), atol=tol)
