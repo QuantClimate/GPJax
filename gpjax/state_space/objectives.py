@@ -74,3 +74,73 @@ def state_space_mll(
         is_observed = observation_mask
 
     return kalman_filter(sde, centred_targets, time_steps, is_observed, sigma_eff)
+
+
+def markov_elbo(
+    variational_family,
+    data,
+    *,
+    observation_mask=None,
+    key=None,
+):
+    r"""Evidence lower bound for a :class:`MarkovVariationalGaussian`.
+
+    Computes the variational marginals at the site timestamps and the exact
+    prior KL divergence in one $\mathcal{O}(N d^3)$ square-root filter and
+    RTS smoother pass:
+
+    .. math::
+
+        \mathcal{L}(\boldsymbol{\lambda}, \boldsymbol{\theta})
+            = \sum_{n=1}^{N}
+              \mathbb{E}_{q(f(t_n))}\!\left[\log p(y_n \mid f(t_n))\right]
+              - \operatorname{KL}\!\left[q(\mathbf{f}) \mid\mid p_{\theta}(\mathbf{f})\right].
+
+    Args:
+        variational_family (MarkovVariationalGaussian): The site-parameterised
+            Markovian variational family whose timestamps align with ``data``.
+        data (Dataset): Time-sorted training dataset of length
+            ``variational_family.num_inducing``.
+        observation_mask (Bool[Array, " N"] | None): Optional boolean mask over
+            observations; ``False`` entries contribute zero expected
+            log-likelihood.
+        key (KeyArray | None): Optional PRNG key forwarded to Monte Carlo
+            likelihood integrators.
+
+    Returns:
+        ScalarFloat: Scalar evidence lower bound.
+
+    Example:
+        >>> import jax.numpy as jnp
+        >>> import gpjax as gpx
+        >>> from gpjax.state_space import MarkovVariationalGaussian, markov_elbo
+        >>>
+        >>> times = jnp.linspace(0.0, 2.0, 6).reshape(-1, 1)
+        >>> y = jnp.array([[0.0], [1.0], [1.0], [0.0], [1.0], [0.0]])
+        >>> data = gpx.Dataset(X=times, y=y)
+        >>> prior = gpx.gps.Prior(
+        ...     mean_function=gpx.mean_functions.Zero(),
+        ...     kernel=gpx.kernels.Matern32(lengthscale=1.0, variance=1.0),
+        ... )
+        >>> q = MarkovVariationalGaussian(
+        ...     model=prior * gpx.likelihoods.Bernoulli(),
+        ...     inducing_inputs=times,
+        ... )
+        >>> bool(jnp.isfinite(markov_elbo(q, data)))
+        True
+    """
+    if data.n != variational_family.num_inducing:
+        raise ValueError(
+            f"markov_elbo requires data.n ({data.n}) to match "
+            f"variational_family.num_inducing ({variational_family.num_inducing})."
+        )
+
+    means, variances, kl = variational_family.site_marginals()
+    likelihood = variational_family.model.likelihood
+    expected_ll = likelihood.expected_log_likelihood(
+        data.y, means, variances, key=key
+    ).reshape(-1)
+    if observation_mask is not None:
+        mask = jnp.asarray(observation_mask, dtype=bool).reshape(-1)
+        expected_ll = jnp.where(mask, expected_ll, jnp.zeros_like(expected_ll))
+    return jnp.sum(expected_ll) - kl
