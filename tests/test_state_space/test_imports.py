@@ -5,12 +5,15 @@ def test_state_space_package_imports():
     import gpjax.state_space as gpx_ss
 
     expected_public = {
+        "MarkovVariationalGaussian",
+        "MarkovVariationalPosterior",
         "StateSpaceConjugateModel",
         "StateSpacePrior",
         "TruncatedPeriodic",
         "fit",
         "fit_lbfgs",
         "fit_scipy",
+        "markov_elbo",
         "state_space_mll",
         "to_sde",
     }
