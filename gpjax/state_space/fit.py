@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import gpjax as gpx
 from gpjax.dataset import Dataset
+from gpjax.state_space._parallel import ScanMethod, validate_scan_method
 from gpjax.state_space._validation import (
     sort_state_space_data,
     validate_state_space_data,
@@ -27,11 +28,14 @@ def _prepare_data(train_data: Dataset, observation_mask=None):
     return Dataset(X=X_sorted, y=y_sorted), mask_sorted
 
 
-def _make_objective(observation_mask):
-    """Closure over the (possibly None) observation mask returning a negative-MLL objective."""
+def _make_objective(observation_mask, method: ScanMethod = "sequential"):
+    """Closure over the observation mask and scan method returning a negative-MLL objective."""
+    validate_scan_method(method)
 
     def objective(model, train_data):
-        return -state_space_mll(model, train_data, observation_mask=observation_mask)
+        return -state_space_mll(
+            model, train_data, observation_mask=observation_mask, method=method
+        )
 
     return objective
 
@@ -41,6 +45,7 @@ def fit_scipy(
     model,
     train_data: Dataset,
     observation_mask=None,
+    method: ScanMethod = "sequential",
     max_iters: int = 500,
     verbose: bool = True,
     safe: bool = True,
@@ -76,7 +81,7 @@ def fit_scipy(
         True
     """
     sorted_data, sorted_mask = _prepare_data(train_data, observation_mask)
-    objective = _make_objective(sorted_mask)
+    objective = _make_objective(sorted_mask, method=method)
     return gpx.fit_scipy(
         model=model,
         objective=objective,
@@ -92,6 +97,7 @@ def fit_lbfgs(
     model,
     train_data: Dataset,
     observation_mask=None,
+    method: ScanMethod = "sequential",
     max_iters: int = 500,
     safe: bool = True,
 ):
@@ -120,7 +126,7 @@ def fit_lbfgs(
         True
     """
     sorted_data, sorted_mask = _prepare_data(train_data, observation_mask)
-    objective = _make_objective(sorted_mask)
+    objective = _make_objective(sorted_mask, method=method)
     return gpx.fit_lbfgs(
         model=model,
         objective=objective,
@@ -136,6 +142,7 @@ def fit(
     train_data: Dataset,
     optim,
     observation_mask=None,
+    method: ScanMethod = "sequential",
     key=None,
     num_iters: int = 100,
     batch_size: int = -1,
@@ -182,7 +189,7 @@ def fit(
             "temporal scan that cannot be minibatched."
         )
     sorted_data, sorted_mask = _prepare_data(train_data, observation_mask)
-    objective = _make_objective(sorted_mask)
+    objective = _make_objective(sorted_mask, method=method)
     fit_kwargs = dict(
         model=model,
         objective=objective,

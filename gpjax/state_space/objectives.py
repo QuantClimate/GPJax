@@ -5,6 +5,11 @@ from __future__ import annotations
 import jax.numpy as jnp
 
 from gpjax.parameters import val
+from gpjax.state_space._parallel import (
+    ScanMethod,
+    parallel_kalman_filter,
+    validate_scan_method,
+)
 from gpjax.state_space.inference import kalman_filter
 from gpjax.state_space.kernels import to_sde
 
@@ -14,6 +19,7 @@ def state_space_mll(
     train_data,
     *,
     observation_mask=None,
+    method: ScanMethod = "sequential",
 ):
     """Marginal log-likelihood via the square-root Kalman filter.
 
@@ -52,6 +58,7 @@ def state_space_mll(
         >>> bool(jnp.isfinite(mll))
         True
     """
+    validate_scan_method(method)
     prior = posterior.prior
     likelihood = posterior.likelihood
 
@@ -73,4 +80,8 @@ def state_space_mll(
     else:
         is_observed = observation_mask
 
+    if method == "parallel":
+        return parallel_kalman_filter(
+            sde, centred_targets, time_steps, is_observed, sigma_eff
+        )
     return kalman_filter(sde, centred_targets, time_steps, is_observed, sigma_eff)
