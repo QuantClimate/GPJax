@@ -24,6 +24,7 @@ from __future__ import annotations
 import typing as tp
 from typing import Literal
 
+import equinox as eqx
 from jaxtyping import (
     Bool,
     Num,
@@ -32,6 +33,7 @@ from jaxtyping import (
 from gpjax.conditioning import Posterior
 from gpjax.dataset import Dataset
 from gpjax.distributions import GaussianDistribution
+from gpjax.state_space._parallel import ScanMethod, validate_scan_method
 from gpjax.typing import (
     Array,
     ScalarFloat,
@@ -114,6 +116,7 @@ class StateSpacePosterior(Posterior):
     model: tp.Any
     train_data: Dataset
     observation_mask: Bool[Array, " N"] | None
+    method: ScanMethod = eqx.field(static=True, default="sequential")
 
     def __init__(
         self,
@@ -121,6 +124,7 @@ class StateSpacePosterior(Posterior):
         train_data: Dataset,
         *,
         observation_mask: Bool[Array, " N"] | None = None,
+        method: ScanMethod = "sequential",
     ):
         r"""Bundle a state-space model with the data it is conditioned on.
 
@@ -128,10 +132,13 @@ class StateSpacePosterior(Posterior):
             model: The :class:`StateSpaceConjugateModel` being conditioned.
             train_data: The observations to condition on.
             observation_mask: Optional boolean mask over the training points.
+            method: ``"sequential"`` (square-root Kalman scan) or ``"parallel"``
+                (associative-scan Kalman filter and smoother).
         """
         self.model = model
         self.train_data = train_data
         self.observation_mask = observation_mask
+        self.method = validate_scan_method(method)
 
     @property
     def prior(self) -> tp.Any:
@@ -178,6 +185,7 @@ class StateSpacePosterior(Posterior):
             test_inputs,
             observation_mask=self.observation_mask,
             covariance=covariance,
+            method=self.method,
         )
 
     def predict(
@@ -240,6 +248,7 @@ class StateSpacePosterior(Posterior):
             self.train_data,
             test_inputs,
             observation_mask=self.observation_mask,
+            method=self.method,
         )
 
     @property
@@ -260,7 +269,10 @@ class StateSpacePosterior(Posterior):
         from gpjax.state_space.objectives import state_space_mll
 
         return state_space_mll(
-            self.model, self.train_data, observation_mask=self.observation_mask
+            self.model,
+            self.train_data,
+            observation_mask=self.observation_mask,
+            method=self.method,
         )
 
 

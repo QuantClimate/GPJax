@@ -20,6 +20,7 @@ from gpjax.gps import ConjugateModel, Prior
 from gpjax.likelihoods import Gaussian, MultiOutputGaussian
 from gpjax.linalg.utils import add_jitter
 from gpjax.parameters import val
+from gpjax.state_space._parallel import ScanMethod
 from gpjax.state_space.conditioning import StateSpacePosterior
 from gpjax.typing import Array
 
@@ -122,6 +123,7 @@ class StateSpaceConjugateModel(ConjugateModel):
         train_data: Dataset,
         *,
         observation_mask: Bool[Array, " N"] | None = None,
+        method: ScanMethod = "sequential",
     ) -> StateSpacePosterior:
         r"""Condition on data through the Kalman recursions.
 
@@ -130,13 +132,17 @@ class StateSpaceConjugateModel(ConjugateModel):
             observation_mask: Optional boolean mask over the training points;
                 ``False`` entries are not conditioned on. ``None`` conditions
                 on every point.
+            method: ``"sequential"`` (square-root scan) or ``"parallel"``
+                (associative scan).
 
         Returns:
             StateSpacePosterior: The conditioned process. Exposes the smoothed
                 predictive (via ``__call__``), the causal predictive (via
                 ``filtered``), and ``log_marginal_likelihood``.
         """
-        return StateSpacePosterior(self, train_data, observation_mask=observation_mask)
+        return StateSpacePosterior(
+            self, train_data, observation_mask=observation_mask, method=method
+        )
 
     def __call__(
         self,
@@ -145,6 +151,7 @@ class StateSpaceConjugateModel(ConjugateModel):
         *,
         covariance: Literal["dense", "diagonal"] = "diagonal",
         observation_mask: Bool[Array, " N"] | None = None,
+        method: ScanMethod = "sequential",
     ) -> GaussianDistribution:
         r"""Sugar: condition on ``train_data`` and query at ``test_inputs``."""
         return self.predict(
@@ -152,6 +159,7 @@ class StateSpaceConjugateModel(ConjugateModel):
             train_data,
             covariance=covariance,
             observation_mask=observation_mask,
+            method=method,
         )
 
     def predict(
@@ -161,6 +169,7 @@ class StateSpaceConjugateModel(ConjugateModel):
         *,
         covariance: Literal["dense", "diagonal"] = "diagonal",
         observation_mask: Bool[Array, " N"] | None = None,
+        method: ScanMethod = "sequential",
     ) -> GaussianDistribution:
         r"""Sugar for the smoothed predictive: ``condition(D)(t)``.
 
@@ -173,13 +182,14 @@ class StateSpaceConjugateModel(ConjugateModel):
             covariance: ``"diagonal"`` for marginal variances or ``"dense"``
                 for the full joint covariance.
             observation_mask: Optional boolean mask over the training points.
+            method: ``"sequential"`` or ``"parallel"`` scan mode.
 
         Returns:
             GaussianDistribution: The smoothed predictive.
         """
-        return self.condition(train_data, observation_mask=observation_mask)(
-            test_inputs, covariance=covariance
-        )
+        return self.condition(
+            train_data, observation_mask=observation_mask, method=method
+        )(test_inputs, covariance=covariance)
 
     def predict_filter(
         self,
@@ -188,6 +198,7 @@ class StateSpaceConjugateModel(ConjugateModel):
         *,
         covariance: Literal["dense", "diagonal"] = "diagonal",
         observation_mask: Bool[Array, " N"] | None = None,
+        method: ScanMethod = "sequential",
     ) -> GaussianDistribution:
         r"""Sugar for the causal predictive: ``condition(D).filtered(t)``.
 
@@ -200,13 +211,14 @@ class StateSpaceConjugateModel(ConjugateModel):
             covariance: Must be ``"diagonal"``; the v1 state-space predictive
                 has no dense joint form.
             observation_mask: Optional boolean mask over the training points.
+            method: ``"sequential"`` or ``"parallel"`` scan mode.
 
         Returns:
             GaussianDistribution: The filtered predictive.
         """
-        return self.condition(train_data, observation_mask=observation_mask).filtered(
-            test_inputs, covariance=covariance
-        )
+        return self.condition(
+            train_data, observation_mask=observation_mask, method=method
+        ).filtered(test_inputs, covariance=covariance)
 
     def sample_approx(self, num_samples, train_data, key, num_features=100):
         r"""Not available for state-space models.

@@ -28,12 +28,25 @@ while preserving the exact Gaussian posterior and marginal log-likelihood.
 from __future__ import annotations
 
 import typing as tp
+from typing import Literal
 
 import jax
 import jax.numpy as jnp
 from jaxtyping import Bool, Float
 
 from gpjax.typing import Array, ScalarFloat
+
+ScanMethod = Literal["sequential", "parallel"]
+
+
+def validate_scan_method(method: str) -> ScanMethod:
+    """Validate the state-space scan execution method."""
+    if method not in ("sequential", "parallel"):
+        raise ValueError(
+            f"Unknown state-space scan method {method!r}; "
+            "expected 'sequential' or 'parallel'."
+        )
+    return method
 
 
 def _symmetrise(matrix: Float[Array, "D D"]) -> Float[Array, "D D"]:
