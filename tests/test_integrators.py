@@ -15,6 +15,12 @@
 
 
 import equinox as eqx
+import jax
+from jax import config
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
 from gpjax.integrators import (
     AnalyticalGaussianIntegrator,
     GHQuadratureIntegrator,
@@ -26,11 +32,6 @@ from gpjax.likelihoods import (
     Gaussian,
     HeteroscedasticGEV,
 )
-import jax
-from jax import config
-import jax.numpy as jnp
-import numpy as np
-import pytest
 
 # Enable Float64 for more stable matrix inversions.
 config.update("jax_enable_x64", True)

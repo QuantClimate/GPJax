@@ -4,6 +4,13 @@ import subprocess
 import sys
 import textwrap
 
+import jax.numpy as jnp
+import jax.random as jr
+import numpy as np
+import optax as ox
+import paramax
+import pytest
+
 import gpjax as gpx
 from gpjax.parameters import val
 from gpjax.state_space.fit import (
@@ -12,12 +19,6 @@ from gpjax.state_space.fit import (
     fit_scipy,
 )
 from gpjax.state_space.gps import StateSpacePrior
-import jax.numpy as jnp
-import jax.random as jr
-import numpy as np
-import optax as ox
-import paramax
-import pytest
 
 
 def _build_matern52_synthetic(

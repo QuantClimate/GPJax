@@ -1,11 +1,12 @@
-from gpjax.kernels.multioutput.icm import ICMKernel
-from gpjax.kernels.multioutput.lcm import LCMKernel
-from gpjax.kernels.stationary import RBF, Matern52
-from gpjax.parameters import CoregionalizationMatrix
 import jax
 import jax.numpy as jnp
 import lineax as lx
 import pytest
+
+from gpjax.kernels.multioutput.icm import ICMKernel
+from gpjax.kernels.multioutput.lcm import LCMKernel
+from gpjax.kernels.stationary import RBF, Matern52
+from gpjax.parameters import CoregionalizationMatrix
 
 
 class TestMultiOutputKernel:

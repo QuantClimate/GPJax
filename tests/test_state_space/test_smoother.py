@@ -3,15 +3,15 @@
 See plans/2026-04-21-state-space-gps-design.md §Stage 3.
 """
 
-import gpjax as gpx
-from gpjax.state_space import StateSpacePrior
-from gpjax.state_space.inference import _sqrt_filter_forward, rts_smoother
-from gpjax.state_space.sde import Matern12SDE, Matern32SDE, _psd_sqrt
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
+import gpjax as gpx
+from gpjax.state_space import StateSpacePrior
+from gpjax.state_space.inference import _sqrt_filter_forward, rts_smoother
+from gpjax.state_space.sde import Matern12SDE, Matern32SDE, _psd_sqrt
 from tests.test_state_space.test_filter import _build_matern12_dataset
 
 

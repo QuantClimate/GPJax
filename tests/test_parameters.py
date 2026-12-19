@@ -43,8 +43,9 @@ def test_positive_parameters_reject_a_value_not_above_zero(name, value, dtype):
 
 
 def test_positive_real_skips_the_check_for_a_tracer():
-    from gpjax.parameters import PositiveReal
     import jax
+
+    from gpjax.parameters import PositiveReal
 
     assert jax.jit(lambda v: PositiveReal(v).unwrap())(jnp.asarray(2.0)) == 2.0
 
@@ -90,6 +91,7 @@ def test_lower_triangular_unwraps():
 def test_paramax_unwrap_on_module():
     """unwrap() on an eqx.Module containing parameters produces plain arrays."""
     import equinox as eqx
+
     from gpjax.parameters import PositiveReal, Real
 
     class Dummy(eqx.Module):
@@ -185,8 +187,9 @@ def test_lower_triangular_preserves_float32():
 
 def test_coregionalization_matrix():
     """CoregionalizationMatrix produces a PSD matrix."""
-    from gpjax.parameters import CoregionalizationMatrix
     import jax.random as jr
+
+    from gpjax.parameters import CoregionalizationMatrix
 
     cm = CoregionalizationMatrix(num_outputs=3, rank=2, key=jr.key(0))
     B = cm.B

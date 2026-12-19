@@ -16,6 +16,12 @@
 
 from itertools import pairwise
 
+import jax
+from jax import config
+import jax.numpy as jnp
+import jax.random as jr
+import pytest
+
 from gpjax.kernels.stationary import (
     RBF,
     Matern12,
@@ -23,11 +29,6 @@ from gpjax.kernels.stationary import (
     Matern52,
 )
 from gpjax.kernels.stationary.base import StationaryKernel
-import jax
-from jax import config
-import jax.numpy as jnp
-import jax.random as jr
-import pytest
 
 # Enable Float64 for more stable matrix inversions.
 config.update("jax_enable_x64", True)

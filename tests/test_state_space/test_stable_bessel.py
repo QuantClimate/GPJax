@@ -3,12 +3,13 @@
 See plans/2026-04-21-state-space-gps-design.md §Bessel stability.
 """
 
-from gpjax.state_space._bessel import _stable_scaled_ive
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 import scipy.special
+
+from gpjax.state_space._bessel import _stable_scaled_ive
 
 
 @pytest.mark.parametrize("c", [10.0, 100.0, 1000.0])

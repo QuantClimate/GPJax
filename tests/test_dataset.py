@@ -24,13 +24,14 @@ try:
 except ImportError:
     ValidationErrors = ValueError
 
-from gpjax.dataset import Dataset
 import jax
 from jax import config
 import jax.numpy as jnp
 import jax.tree_util as jtu
 import numpy as np
 import pytest
+
+from gpjax.dataset import Dataset
 
 config.update("jax_enable_x64", True)
 
@@ -244,8 +245,9 @@ def test_n_total_defaults_to_none():
 
 
 def test_get_batch_stamps_n_total():
-    from gpjax.fit import get_batch
     import jax.random as jr
+
+    from gpjax.fit import get_batch
 
     x = jnp.linspace(0.0, 1.0, 25).reshape(-1, 1)
     dataset = Dataset(X=x, y=jnp.sin(x))

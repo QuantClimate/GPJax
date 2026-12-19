@@ -18,6 +18,20 @@ from pathlib import Path
 import re
 
 import equinox as eqx
+from hypothesis import (
+    given,
+    strategies as st,
+)
+import jax
+import jax.numpy as jnp
+import jax.random as jr
+import jax.scipy as jsp
+import jax.tree_util as jtu
+import networkx as nx
+import numpy as np
+import paramax
+import pytest
+
 import gpjax
 from gpjax.dataset import Dataset
 from gpjax.likelihoods import inv_probit
@@ -49,20 +63,6 @@ from gpjax.variational_families import (
     VariationalGaussian,
     WhitenedVariationalGaussian,
 )
-from hypothesis import (
-    given,
-    strategies as st,
-)
-import jax
-import jax.numpy as jnp
-import jax.random as jr
-import jax.scipy as jsp
-import jax.tree_util as jtu
-import networkx as nx
-import numpy as np
-import paramax
-import pytest
-
 from tests._dual_helpers import (
     build_dual as _build_dual,
     matched_variational_gaussian as _matched_variational_gaussian,

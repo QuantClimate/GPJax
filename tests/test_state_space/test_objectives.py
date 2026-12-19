@@ -1,13 +1,13 @@
 """Tests for state_space_mll objective."""
 
-import gpjax as gpx
-from gpjax.state_space.gps import StateSpacePrior
-from gpjax.state_space.objectives import state_space_mll
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
+import gpjax as gpx
+from gpjax.state_space.gps import StateSpacePrior
+from gpjax.state_space.objectives import state_space_mll
 from tests.test_state_space.test_filter import _build_matern12_dataset
 
 

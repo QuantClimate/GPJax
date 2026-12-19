@@ -23,13 +23,14 @@ if TYPE_CHECKING:
         Float,
     )
 
+import numpyro.distributions as npd
+import pytest
+
 from gpjax.kernels.stationary.utils import (
     build_student_t_distribution,
     euclidean_distance,
     squared_distance,
 )
-import numpyro.distributions as npd
-import pytest
 
 
 @pytest.mark.parametrize(

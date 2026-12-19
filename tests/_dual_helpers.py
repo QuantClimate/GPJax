@@ -7,13 +7,14 @@ family's implied moments. Written once here so that a change to the site convent
 cannot be applied to one copy and missed by the other two.
 """
 
+import jax.numpy as jnp
+import jax.random as jr
+
 from gpjax.parameters import val
 from gpjax.variational_families import (
     DualVariationalGaussian,
     VariationalGaussian,
 )
-import jax.numpy as jnp
-import jax.random as jr
 
 # Well below the 1e-6 default: the dual/moment equivalence assertions compare two
 # routes to the same q, and a large jitter is a large common-mode offset on both.
