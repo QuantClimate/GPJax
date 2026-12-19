@@ -289,3 +289,111 @@ def test_kalman_filter_repeated_timestamp_dt_is_zero():
     A_zero, L_Q_zero = sde.discretise(jnp.asarray(0.0))
     np.testing.assert_array_equal(np.asarray(A_zero), np.eye(1))
     np.testing.assert_array_equal(np.asarray(L_Q_zero), np.zeros((1, 1)))
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+@pytest.mark.parametrize(
+    "kernel_cls",
+    [gpx.kernels.Matern12, gpx.kernels.Matern32, gpx.kernels.Matern52],
+)
+def test_kalman_filter_per_step_sigma_matches_dense_heteroscedastic_mll(
+    kernel_cls, dtype
+):
+    """Per-step sigma_eff matches the dense Gaussian MLL with diagonal noise."""
+    import jax
+
+    n = 18
+    key = jr.key(11)
+    times = jnp.sort(jr.uniform(key, (n,), minval=0.0, maxval=6.0, dtype=dtype))
+    targets = jnp.sin(times).astype(dtype)
+    sigmas = jnp.linspace(0.08, 0.75, n, dtype=dtype)
+
+    lengthscale = jnp.asarray(1.2, dtype=dtype)
+    variance = jnp.asarray(0.9, dtype=dtype)
+    kernel = kernel_cls(lengthscale=lengthscale, variance=variance)
+    sde = gpx.state_space.to_sde(kernel)
+
+    time_steps = jnp.concatenate([jnp.zeros(1, dtype=dtype), jnp.diff(times)])
+    is_observed = jnp.ones(n, dtype=bool)
+    ss_mll = kalman_filter(sde, targets, time_steps, is_observed, sigmas)
+
+    gram = kernel.gram(times[:, None]).as_matrix().astype(dtype)
+    cov = gram + jnp.diag(sigmas**2)
+    dense_mll = jax.scipy.stats.multivariate_normal.logpdf(
+        targets, jnp.zeros_like(targets), cov
+    )
+
+    tol = 1e-4 if dtype == jnp.float32 else 1e-8
+    np.testing.assert_allclose(float(ss_mll), float(dense_mll), atol=tol, rtol=tol)
+
+
+@pytest.mark.parametrize("chunk_size", [None, 1, 4, 7, 17])
+def test_kalman_filter_per_step_sigma_chunked_invariant(chunk_size):
+    """Chunking and padding do not change the MLL for per-step sigma_eff."""
+    n = 17
+    X, y = _build_matern12_dataset(n=n, seed=3)
+    sigmas = jnp.linspace(0.1, 0.6, n)
+    sde = Matern12SDE(lengthscale=1.3, variance=0.7)
+    time_steps = jnp.concatenate([jnp.zeros(1), jnp.diff(X)])
+    is_observed = jnp.ones(n, dtype=bool)
+
+    mll_ref = kalman_filter(sde, y, time_steps, is_observed, sigmas, chunk_size=n)
+    mll_chunked = kalman_filter(
+        sde, y, time_steps, is_observed, sigmas, chunk_size=chunk_size
+    )
+    np.testing.assert_allclose(
+        float(mll_chunked), float(mll_ref), atol=1e-10, rtol=1e-10
+    )
+
+
+def test_kalman_filter_infinite_sigma_matches_unobserved_mask_and_has_finite_grads():
+    """Non-finite sigma_eff entries act as unobserved sites with finite gradients."""
+    import jax
+
+    n = 15
+    X, y = _build_matern12_dataset(n=n, seed=5)
+    time_steps = jnp.concatenate([jnp.zeros(1), jnp.diff(X)])
+    base_sigmas = jnp.linspace(0.1, 0.5, n)
+
+    unobserved_idx = jnp.array([0, 4, 9, 14])
+    mask = jnp.ones(n, dtype=bool).at[unobserved_idx].set(False)
+    sigmas_with_inf = base_sigmas.at[unobserved_idx].set(jnp.inf)
+
+    def mll_via_mask(lengthscale, variance, targets):
+        sde = Matern12SDE(lengthscale=lengthscale, variance=variance)
+        return kalman_filter(sde, targets, time_steps, mask, base_sigmas)
+
+    def mll_via_inf(lengthscale, variance, targets):
+        sde = Matern12SDE(lengthscale=lengthscale, variance=variance)
+        return kalman_filter(
+            sde, targets, time_steps, jnp.ones(n, dtype=bool), sigmas_with_inf
+        )
+
+    val_mask, grads_mask = jax.value_and_grad(mll_via_mask, argnums=(0, 1, 2))(
+        jnp.asarray(1.2), jnp.asarray(0.8), y
+    )
+    val_inf, grads_inf = jax.value_and_grad(mll_via_inf, argnums=(0, 1, 2))(
+        jnp.asarray(1.2), jnp.asarray(0.8), y
+    )
+
+    np.testing.assert_allclose(float(val_inf), float(val_mask), atol=1e-10)
+    for g_inf, g_mask in zip(grads_inf, grads_mask, strict=True):
+        assert bool(jnp.all(jnp.isfinite(g_inf)))
+        np.testing.assert_allclose(
+            np.asarray(g_inf), np.asarray(g_mask), atol=1e-10, rtol=1e-10
+        )
+
+
+def test_kalman_filter_per_step_sigma_validation():
+    """Wrong-length or >1-D sigma_eff raises ValueError."""
+    n = 8
+    X, y = _build_matern12_dataset(n=n, seed=7)
+    sde = Matern12SDE(lengthscale=1.0, variance=1.0)
+    time_steps = jnp.concatenate([jnp.zeros(1), jnp.diff(X)])
+    is_observed = jnp.ones(n, dtype=bool)
+
+    with pytest.raises(ValueError, match="length"):
+        kalman_filter(sde, y, time_steps, is_observed, jnp.ones(n - 1))
+
+    with pytest.raises(ValueError, match="scalar or 1-D"):
+        kalman_filter(sde, y, time_steps, is_observed, jnp.ones((n, 1)))
