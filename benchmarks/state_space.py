@@ -25,12 +25,12 @@ def _temporal_dataset(n: int, key=KEY) -> gpx.Dataset:
 
 
 class StateSpaceMllSuite:
-    """Square-root Kalman filter MLL — the inner objective for fitting."""
+    """Square-root and parallel associative-scan Kalman filter MLL benchmarks."""
 
-    params = ([1000, 10000],)
-    param_names = ("n",)
+    params = ([1000, 10000], ["sequential", "parallel"])
+    param_names = ("n", "method")
 
-    def setup(self, n):
+    def setup(self, n, method="sequential"):
         prior = StateSpacePrior(
             mean_function=gpx.mean_functions.Zero(),
             kernel=gpx.kernels.Matern32(lengthscale=1.0, variance=1.0),
@@ -38,7 +38,7 @@ class StateSpaceMllSuite:
         likelihood = gpx.likelihoods.Gaussian(obs_stddev=0.1)
         self.posterior = StateSpaceConjugateModel(prior=prior, likelihood=likelihood)
         self.data = _temporal_dataset(n)
-        realise(state_space_mll(self.posterior, self.data))
+        realise(state_space_mll(self.posterior, self.data, method=method))
 
-    def time_state_space_mll(self, n):
-        realise(state_space_mll(self.posterior, self.data))
+    def time_state_space_mll(self, n, method="sequential"):
+        realise(state_space_mll(self.posterior, self.data, method=method))
