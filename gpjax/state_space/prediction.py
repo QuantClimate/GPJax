@@ -14,6 +14,12 @@ import lineax as lx
 from gpjax.distributions import GaussianDistribution
 from gpjax.linalg.utils import add_jitter
 from gpjax.parameters import val
+from gpjax.state_space._parallel import (
+    ScanMethod,
+    parallel_filter_forward,
+    parallel_rts_smoother,
+    validate_scan_method,
+)
 from gpjax.state_space.inference import _sqrt_filter_forward, rts_smoother
 from gpjax.state_space.kernels import to_sde
 
@@ -221,6 +227,27 @@ def _dense_smoothed_test_covariance(
     return covariance_grid_order[unsort_order][:, unsort_order]
 
 
+def _dense_smoothed_test_covariance_from_covs(
+    smoother_gains,
+    sorted_is_test,
+    smoothed_covs,
+    test_positions_in_sorted,
+    observation_matrix,
+):
+    """Dense test-test covariance from smoothed state covariances in caller order."""
+    num_test = test_positions_in_sorted.shape[0]
+    sort_order = jnp.argsort(test_positions_in_sorted)
+    grid_order_positions = test_positions_in_sorted[sort_order]
+    unsort_order = jnp.argsort(sort_order)
+
+    segments = _test_segment_operators(smoother_gains, sorted_is_test, num_test)
+    state_covs_grid_order = smoothed_covs[grid_order_positions]
+    covariance_grid_order = _dense_test_covariance(
+        segments, state_covs_grid_order, observation_matrix
+    )
+    return covariance_grid_order[unsort_order][:, unsort_order]
+
+
 def predict_smoothed(
     posterior,
     train_data,
@@ -228,6 +255,7 @@ def predict_smoothed(
     *,
     observation_mask=None,
     covariance: Literal["dense", "diagonal"] = "diagonal",
+    method: ScanMethod = "sequential",
 ):
     """Smoothed-latent prediction for state-space GPs.
 
@@ -244,6 +272,7 @@ def predict_smoothed(
 
     See plans/2026-04-21-state-space-gps-design.md §Stage 4.
     """
+    validate_scan_method(method)
     prior = posterior.prior
     likelihood = posterior.likelihood
 
@@ -274,6 +303,47 @@ def predict_smoothed(
     # Time-step deltas on the merged grid.
     sorted_time_steps = jnp.concatenate([jnp.zeros(1), jnp.diff(sorted_times)])
 
+    inv_perm = jnp.argsort(merge_perm)
+    test_positions_in_sorted = inv_perm[n_train:]
+    H = sde.observation_matrix
+    mean_at_test = prior.mean_function(test_inputs).squeeze(-1)
+
+    if method == "parallel":
+        par_forward_outputs, _ = parallel_filter_forward(
+            sde,
+            sorted_targets,
+            sorted_time_steps,
+            sorted_is_observed,
+            sigma_eff,
+        )
+        if covariance == "dense":
+            smoothed_means, smoothed_covs, smoother_gains = parallel_rts_smoother(
+                sde, par_forward_outputs, sorted_time_steps, return_gains=True
+            )
+            test_covariance = _dense_smoothed_test_covariance_from_covs(
+                smoother_gains,
+                sorted_is_test,
+                smoothed_covs,
+                test_positions_in_sorted,
+                H,
+            )
+            scale = lx.MatrixLinearOperator(add_jitter(test_covariance, prior.jitter))
+        else:
+            smoothed_means, smoothed_covs = parallel_rts_smoother(
+                sde, par_forward_outputs, sorted_time_steps
+            )
+            test_observation_variances = jnp.einsum(
+                "ij,mjk,ik->m", H, smoothed_covs[test_positions_in_sorted], H
+            )
+            scale = lx.DiagonalLinearOperator(test_observation_variances + prior.jitter)
+        test_observation_means = jnp.einsum(
+            "ij,mj->mi", H, smoothed_means[test_positions_in_sorted]
+        ).squeeze(-1)
+        return GaussianDistribution(
+            loc=test_observation_means + mean_at_test,
+            scale=scale,
+        )
+
     forward_outputs, _ = _sqrt_filter_forward(
         sde,
         sorted_targets,
@@ -290,16 +360,8 @@ def predict_smoothed(
             sde, forward_outputs, sorted_time_steps
         )
 
-    # Recover test-point positions in caller order via the inverse permutation.
-    inv_perm = jnp.argsort(merge_perm)
-    test_positions_in_sorted = inv_perm[n_train:]
-
-    H = sde.observation_matrix
     test_smoothed_means = smoothed_means[test_positions_in_sorted]
     test_observation_means = jnp.einsum("ij,mj->mi", H, test_smoothed_means).squeeze(-1)
-
-    # Re-add mean function at test points + add jitter.
-    mean_at_test = prior.mean_function(test_inputs).squeeze(-1)
     test_predicted_means = test_observation_means + mean_at_test
 
     if covariance == "dense":
@@ -325,7 +387,14 @@ def predict_smoothed(
     )
 
 
-def predict_filtered(posterior, train_data, test_inputs, *, observation_mask=None):
+def predict_filtered(
+    posterior,
+    train_data,
+    test_inputs,
+    *,
+    observation_mask=None,
+    method: ScanMethod = "sequential",
+):
     """Filtered (causal) prediction for state-space GPs.
 
     Each test point conditions only on training observations at timestamps
@@ -335,6 +404,7 @@ def predict_filtered(posterior, train_data, test_inputs, *, observation_mask=Non
 
     See plans/2026-04-21-state-space-gps-design.md §Stage 4.
     """
+    validate_scan_method(method)
     prior = posterior.prior
     likelihood = posterior.likelihood
 
@@ -364,26 +434,42 @@ def predict_filtered(posterior, train_data, test_inputs, *, observation_mask=Non
     ) = _merge_grids(train_times, test_times, centred_targets, observation_mask)
     sorted_time_steps = jnp.concatenate([jnp.zeros(1), jnp.diff(sorted_times)])
 
-    (means_updated, Ls_updated, _means_predicted), _ = _sqrt_filter_forward(
-        sde,
-        sorted_targets,
-        sorted_time_steps,
-        sorted_is_observed,
-        sigma_eff,
-    )
-
     inv_perm = jnp.argsort(merge_perm)
     test_positions_in_sorted = inv_perm[n_train:]
-
     H = sde.observation_matrix
-    test_filtered_means = means_updated[test_positions_in_sorted]
-    test_filtered_Ls = Ls_updated[test_positions_in_sorted]
-    test_observation_means = jnp.einsum("ij,mj->mi", H, test_filtered_means).squeeze(-1)
-    test_observation_variances = jax.vmap(lambda L: (H @ (L @ L.T) @ H.T).squeeze())(
-        test_filtered_Ls
-    )
-
     mean_at_test = prior.mean_function(test_inputs).squeeze(-1)
+
+    if method == "parallel":
+        (means_updated, covs_updated, _means_predicted), _ = parallel_filter_forward(
+            sde,
+            sorted_targets,
+            sorted_time_steps,
+            sorted_is_observed,
+            sigma_eff,
+        )
+        test_observation_means = jnp.einsum(
+            "ij,mj->mi", H, means_updated[test_positions_in_sorted]
+        ).squeeze(-1)
+        test_observation_variances = jnp.einsum(
+            "ij,mjk,ik->m", H, covs_updated[test_positions_in_sorted], H
+        )
+    else:
+        (means_updated, Ls_updated, _means_predicted), _ = _sqrt_filter_forward(
+            sde,
+            sorted_targets,
+            sorted_time_steps,
+            sorted_is_observed,
+            sigma_eff,
+        )
+        test_filtered_means = means_updated[test_positions_in_sorted]
+        test_filtered_Ls = Ls_updated[test_positions_in_sorted]
+        test_observation_means = jnp.einsum(
+            "ij,mj->mi", H, test_filtered_means
+        ).squeeze(-1)
+        test_observation_variances = jax.vmap(
+            lambda L: (H @ (L @ L.T) @ H.T).squeeze()
+        )(test_filtered_Ls)
+
     test_predicted_means = test_observation_means + mean_at_test
     test_predicted_variances = test_observation_variances + prior.jitter
 
