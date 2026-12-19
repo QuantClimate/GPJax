@@ -12,7 +12,9 @@ predictions back onto the grid. Requires the optional extra:
    :nosignatures:
 
    from_xarray
+   from_xarray_spatiotemporal
    GridSpec
+   SpatioTemporalGridSpec
 ```
 
 ## Input transforms
