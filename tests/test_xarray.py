@@ -17,6 +17,14 @@
 import subprocess
 import sys
 
+import jax
+import jax.numpy as jnp
+import jax.random as jr
+import lineax as lx
+import numpy as np
+import pytest
+import xarray as xr
+
 from gpjax.dataset import Dataset
 from gpjax.distributions import GaussianDistribution
 from gpjax.xarray import (
@@ -25,14 +33,6 @@ from gpjax.xarray import (
     UnitSphere,
     from_xarray,
 )
-import jax
-import jax.numpy as jnp
-import jax.random as jr
-import lineax as lx
-import numpy as np
-import pytest
-
-import xarray as xr
 
 
 @pytest.fixture

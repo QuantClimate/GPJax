@@ -1,12 +1,13 @@
 """Tests for the Lineax-based linear algebra module."""
 
-from gpjax.linalg import add_jitter, cholesky_factor, logdet, logdet_from_factor
-from gpjax.linalg.custom_operators import BlockDiag, Kronecker
 import jax
 import jax.numpy as jnp
 import lineax as lx
 import numpy as np
 import pytest
+
+from gpjax.linalg import add_jitter, cholesky_factor, logdet, logdet_from_factor
+from gpjax.linalg.custom_operators import BlockDiag, Kronecker
 
 # --- cholesky_factor tests ---
 

@@ -3,6 +3,11 @@
 See plans/2026-04-21-state-space-gps-design.md §Stage 2.
 """
 
+import jax.numpy as jnp
+import jax.random as jr
+import numpy as np
+import pytest
+
 import gpjax as gpx
 from gpjax.state_space.inference import (
     _sqrt_predict,
@@ -10,11 +15,6 @@ from gpjax.state_space.inference import (
     kalman_filter,
 )
 from gpjax.state_space.sde import Matern12SDE
-import jax.numpy as jnp
-import jax.random as jr
-import numpy as np
-import pytest
-
 from tests._reference.dense_kalman import dense_kalman_predict, dense_kalman_update
 
 

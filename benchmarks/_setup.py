@@ -12,10 +12,11 @@ The contract every benchmark in this directory follows:
 
 from __future__ import annotations
 
-import gpjax as gpx
 import jax
 import jax.numpy as jnp
 import jax.random as jr
+
+import gpjax as gpx
 
 jax.config.update("jax_enable_x64", True)
 

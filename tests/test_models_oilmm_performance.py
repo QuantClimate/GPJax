@@ -7,11 +7,12 @@ properties (e.g. that prediction can be JIT-compiled at all), not its
 runtime performance.
 """
 
-import gpjax as gpx
 import jax
 from jax import config
 import jax.numpy as jnp
 import jax.random as jr
+
+import gpjax as gpx
 
 config.update("jax_enable_x64", True)
 

@@ -1,4 +1,12 @@
 import equinox as eqx
+import jax
+from jax import config
+import jax.numpy as jnp
+import jax.random as jr
+import lineax as lx
+import numpyro.distributions as npd
+import pytest
+
 from gpjax.kernels.approximations import RFF
 from gpjax.kernels.nonstationary import (
     Linear,
@@ -15,13 +23,6 @@ from gpjax.kernels.stationary import (
     StationaryKernel,
 )
 from gpjax.parameters import PositiveReal
-import jax
-from jax import config
-import jax.numpy as jnp
-import jax.random as jr
-import lineax as lx
-import numpyro.distributions as npd
-import pytest
 
 config.update("jax_enable_x64", True)
 _jitter = 1e-6

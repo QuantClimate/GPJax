@@ -2,15 +2,16 @@
 
 import warnings
 
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
 import gpjax as gpx
 from gpjax.state_space._validation import (
     _validate_temporal_kernel,
     sort_state_space_data,
     validate_state_space_data,
 )
-import jax.numpy as jnp
-import numpy as np
-import pytest
 
 
 def test_validate_temporal_kernel_accepts_scalar_kernel():

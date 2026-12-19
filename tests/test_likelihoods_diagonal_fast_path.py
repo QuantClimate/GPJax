@@ -1,5 +1,10 @@
 """Tests for the _diagonal_scale helper in gpjax.likelihoods."""
 
+import jax.numpy as jnp
+import jax.random as jr
+import lineax as lx
+import pytest
+
 import gpjax as gpx
 from gpjax.distributions import GaussianDistribution
 from gpjax.likelihoods import (
@@ -8,10 +13,6 @@ from gpjax.likelihoods import (
     MultiOutputGaussian,
     _diagonal_scale,
 )
-import jax.numpy as jnp
-import jax.random as jr
-import lineax as lx
-import pytest
 
 
 def test_diagonal_scale_plain_diagonal_returns_inner():

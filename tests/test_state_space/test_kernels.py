@@ -1,5 +1,10 @@
 """Tests for state-space kernels and the to_sde dispatcher."""
 
+import jax.numpy as jnp
+import numpy as np
+import pytest
+import scipy.special
+
 import gpjax as gpx
 from gpjax.state_space.kernels import TruncatedPeriodic, to_sde
 from gpjax.state_space.sde import (
@@ -10,10 +15,6 @@ from gpjax.state_space.sde import (
     SumSDE,
     TruncatedPeriodicSDE,
 )
-import jax.numpy as jnp
-import numpy as np
-import pytest
-import scipy.special
 
 
 def test_truncated_periodic_call_matches_bessel_formula():

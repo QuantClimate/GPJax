@@ -8,8 +8,9 @@ that consolidating the derivations cannot silently change behaviour.
 
 from itertools import pairwise
 
-import gpjax as gpx
 import jax.numpy as jnp
+
+import gpjax as gpx
 
 # Jitter values swept when pinning the scaling of the collapsed-bound / MLL
 # gap. Five decades, stopping at 1e-8: the normalised gap is still flat to

@@ -13,6 +13,21 @@
 # limitations under the License.
 # ==============================================================================
 import equinox as eqx
+from hypothesis import (
+    given,
+    strategies as st,
+)
+import jax
+from jax import config
+import jax.numpy as jnp
+import jax.random as jr
+import lineax as lx
+import numpy as np
+import optax as ox
+import paramax
+import pytest
+from scipy import stats
+
 import gpjax as gpx
 from gpjax.dataset import Dataset
 from gpjax.distributions import (
@@ -44,20 +59,6 @@ from gpjax.variational_families import (
     HeteroscedasticVariationalFamily,
     VariationalGaussianInit,
 )
-from hypothesis import (
-    given,
-    strategies as st,
-)
-import jax
-from jax import config
-import jax.numpy as jnp
-import jax.random as jr
-import lineax as lx
-import numpy as np
-import optax as ox
-import paramax
-import pytest
-from scipy import stats
 
 config.update("jax_enable_x64", True)
 

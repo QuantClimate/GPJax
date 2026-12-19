@@ -7,6 +7,12 @@ silent and O(N^3), so every assertion below that looks like plumbing is really
 guarding against that regression.
 """
 
+import jax
+import jax.numpy as jnp
+import lineax as lx
+import numpy as np
+import pytest
+
 import gpjax as gpx
 from gpjax.conditioning import ExactPosterior, Posterior
 from gpjax.distributions import GaussianDistribution
@@ -14,12 +20,6 @@ from gpjax.state_space.conditioning import StateSpacePosterior
 from gpjax.state_space.gps import StateSpacePrior
 from gpjax.state_space.objectives import state_space_mll
 from gpjax.state_space.prediction import predict_filtered, predict_smoothed
-import jax
-import jax.numpy as jnp
-import lineax as lx
-import numpy as np
-import pytest
-
 from tests.test_state_space.test_filter import _build_matern12_dataset
 
 _LENGTHSCALE = 1.5

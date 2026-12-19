@@ -7,13 +7,13 @@ exposes that scaling on the dashboard.
 
 from __future__ import annotations
 
-import gpjax as gpx
-from gpjax.state_space import StateSpacePrior, state_space_mll
-from gpjax.state_space.gps import StateSpaceConjugateModel
 import jax.numpy as jnp
 import jax.random as jr
 
 from benchmarks._setup import KEY, realise
+import gpjax as gpx
+from gpjax.state_space import StateSpacePrior, state_space_mll
+from gpjax.state_space.gps import StateSpaceConjugateModel
 
 
 def _temporal_dataset(n: int, key=KEY) -> gpx.Dataset:

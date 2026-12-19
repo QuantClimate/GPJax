@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+import jax.random as jr
+
+from benchmarks._setup import ALIGNED_NS, make_inputs, realise
 import gpjax as gpx
 from gpjax.kernels.approximations import RFF
 from gpjax.kernels.multioutput.icm import ICMKernel
 from gpjax.kernels.multioutput.lcm import LCMKernel
 from gpjax.parameters import CoregionalizationMatrix
-import jax.random as jr
-
-from benchmarks._setup import ALIGNED_NS, make_inputs, realise
 
 _KERNELS = {
     "RBF": gpx.kernels.RBF,

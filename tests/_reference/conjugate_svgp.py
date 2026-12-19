@@ -7,11 +7,12 @@ lands on for a Gaussian likelihood (Salimbeni et al. 2018, as transcribed in
 transpose correction cannot be applied to one transcription and missed by the other.
 """
 
+import jax.numpy as jnp
+import jax.scipy as jsp
+
 from gpjax.linalg import add_jitter
 from gpjax.parameters import val
 from gpjax.variational_families import WhitenedVariationalGaussian
-import jax.numpy as jnp
-import jax.scipy as jsp
 
 
 def conjugate_optimum(variational_family, data, scale=None):
