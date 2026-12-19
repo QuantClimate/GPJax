@@ -42,7 +42,7 @@ import equinox as eqx
 import jax
 import jax.core
 import jax.numpy as jnp
-from jaxtyping import Float, Num
+from jaxtyping import Bool, Float, Num
 import lineax as lx
 import paramax
 
@@ -51,6 +51,13 @@ from gpjax.dataset import Dataset
 from gpjax.distributions import GaussianDistribution
 from gpjax.gps import JointModel
 from gpjax.linalg.utils import add_jitter
+from gpjax.natural_gradients import (
+    _expected_log_likelihood_derivatives,
+    _reject_frozen_coordinates,
+    natural_gradient_step,
+    variational_coordinates,
+)
+from gpjax.objectives import Objective
 from gpjax.parameters import Real, val
 from gpjax.state_space.conditioning import _dense_not_implemented
 from gpjax.state_space.inference import _sqrt_filter_forward, rts_smoother
@@ -384,9 +391,12 @@ class MarkovVariationalGaussian(AbstractVariationalFamily[L]):
         True
     """
 
+    _convex_site_update: tp.ClassVar[bool] = True
+
     inducing_inputs: tp.Any
     dual_vector: tp.Any
     dual_precision: tp.Any
+    observation_mask: Bool[Array, " N"] | None
     num_inducing: int = eqx.field(static=True)
 
     def __init__(
@@ -395,6 +405,7 @@ class MarkovVariationalGaussian(AbstractVariationalFamily[L]):
         inducing_inputs: Float[Array, "N 1"] | paramax.AbstractUnwrappable,
         dual_vector: Float[Array, "N L"] | paramax.AbstractUnwrappable | None = None,
         dual_precision: Float[Array, "N L"] | paramax.AbstractUnwrappable | None = None,
+        observation_mask: Bool[Array, " N"] | None = None,
     ):
         super().__init__(model=model)
         # Validate eagerly that the kernel admits an SDE representation.
@@ -429,6 +440,17 @@ class MarkovVariationalGaussian(AbstractVariationalFamily[L]):
             self.inducing_inputs = paramax.non_trainable(inducing_inputs)
         else:
             self.inducing_inputs = paramax.non_trainable(Real(inducing_arr))
+
+        if observation_mask is not None:
+            mask_arr = jnp.asarray(observation_mask, dtype=bool)
+            if mask_arr.shape != (num_inducing,):
+                raise ValueError(
+                    f"observation_mask must have shape ({num_inducing},), "
+                    f"got {mask_arr.shape}."
+                )
+            self.observation_mask = mask_arr
+        else:
+            self.observation_mask = None
 
         self.num_inducing = num_inducing
 
@@ -498,6 +520,100 @@ class MarkovVariationalGaussian(AbstractVariationalFamily[L]):
     ) -> GaussianDistribution:
         """Evaluate the smoothed variational posterior at ``test_inputs``."""
         return self.condition(train_data)(test_inputs, covariance=covariance)
+
+
+@variational_coordinates.register(MarkovVariationalGaussian)
+def _markov_variational_coordinates(
+    variational_family: MarkovVariationalGaussian,
+) -> tp.Callable[[MarkovVariationalGaussian], tuple[tp.Any, ...]]:
+    """Select the dual site parameters ``(dual_vector, dual_precision)``."""
+    del variational_family
+    return lambda tree: (tree.dual_vector, tree.dual_precision)
+
+
+@natural_gradient_step.register(MarkovVariationalGaussian)
+def _markov_variational_gaussian_step(
+    variational: MarkovVariationalGaussian,
+    hyper: MarkovVariationalGaussian,
+    data: Dataset,
+    objective: Objective,
+    natgrad_lr: ScalarFloat | int,
+    *,
+    map_jitter: ScalarFloat | int = 0.0,
+    backoff: ScalarFloat | int = 0.5,
+    max_backoff: int = 5,
+    beta_floor: ScalarFloat | int = 1e-8,
+) -> tuple[MarkovVariationalGaussian, ScalarFloat]:
+    r"""Conjugate variational inference (CVI) natural-gradient site update.
+
+    Updates the diagonal Gaussian sites at each timestamp by the convex
+    combination
+
+    .. math::
+
+        \lambda_{1,n} &\leftarrow (1 - \rho)\lambda_{1,n}
+            + \rho\left(\alpha_n + \beta_n(m_n - \mu_n)\right), \\
+        \lambda_{2,n} &\leftarrow (1 - \rho)\lambda_{2,n} + \rho\,\beta_n,
+
+    where $\alpha_n = \partial_{m_n}\mathbb{E}_q[\log p(y_n \mid f_n)]$ and
+    $\beta_n = -2\partial_{v_n}\mathbb{E}_q[\log p(y_n \mid f_n)]$, clipped
+    below at ``beta_floor`` so $\lambda_{2,n}$ remains non-negative.
+
+    For a conjugate Gaussian likelihood on full data, $\rho = 1$ reaches the
+    exact state-space posterior in one step. Masked observations (when
+    ``observation_mask`` is set) receive zero site targets.
+    """
+    del map_jitter, backoff, max_backoff
+    _reject_frozen_coordinates(variational)
+
+    family = eqx.combine(variational, hyper)
+    if data.n != family.num_inducing:
+        raise ValueError(
+            f"MarkovVariationalGaussian natural-gradient step requires full-batch "
+            f"data aligned with inducing_inputs ({family.num_inducing}), got "
+            f"data.n={data.n}."
+        )
+
+    loss_value = objective(family, data)
+
+    means, variances, _ = family.site_marginals()
+    mean_1d = means.squeeze(-1)
+    var_1d = variances.squeeze(-1)
+
+    alpha, beta = _expected_log_likelihood_derivatives(
+        family.model.likelihood, data.y, mean_1d, var_1d
+    )
+    beta = jnp.maximum(beta, beta_floor)
+
+    inducing = val(family.inducing_inputs)
+    prior_mean = family.model.prior.mean_function(inducing).squeeze(-1)
+    target_vector = (alpha + beta * (mean_1d - prior_mean))[:, None]
+    target_precision = beta[:, None]
+
+    if family.observation_mask is not None:
+        mask = family.observation_mask[:, None]
+        target_vector = jnp.where(mask, target_vector, jnp.zeros_like(target_vector))
+        target_precision = jnp.where(
+            mask, target_precision, jnp.zeros_like(target_precision)
+        )
+
+    rate = natgrad_lr
+    stored_vector = val(family.dual_vector)
+    stored_precision = val(family.dual_precision)
+
+    updated_vector = ((1.0 - rate) * stored_vector + rate * target_vector).astype(
+        stored_vector.dtype
+    )
+    updated_precision = (
+        (1.0 - rate) * stored_precision + rate * target_precision
+    ).astype(stored_precision.dtype)
+
+    variational = eqx.tree_at(
+        lambda tree: (tree.dual_vector, tree.dual_precision),
+        variational,
+        (Real(updated_vector), Real(updated_precision)),
+    )
+    return variational, loss_value
 
 
 __all__ = [

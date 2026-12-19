@@ -948,11 +948,18 @@ def _check_natgrad_lr(
     if natgrad_lr <= 0:
         raise ValueError(f"Expected natgrad_lr to be positive. Got {natgrad_lr}.")
 
-    if isinstance(model, DualVariationalGaussian) and natgrad_lr > 1.0:
+    if _is_convex_site_family(model) and natgrad_lr > 1.0:
         raise ValueError(
-            "Expected natgrad_lr to lie in (0, 1] for a DualVariationalGaussian, "
+            f"Expected natgrad_lr to lie in (0, 1] for a {type(model).__name__}, "
             f"whose site update is a convex combination. Got {natgrad_lr}."
         )
+
+
+def _is_convex_site_family(model: tp.Any) -> bool:
+    """Return True if the family updates dual sites by a convex combination."""
+    return isinstance(model, DualVariationalGaussian) or bool(
+        getattr(model, "_convex_site_update", False)
+    )
 
 
 def _check_natgrad_schedule(
@@ -1006,13 +1013,13 @@ def _check_natgrad_schedule(
             f"{smallest} within the first {num_iters} iterations."
         )
 
-    if not isinstance(model, DualVariationalGaussian):
+    if not _is_convex_site_family(model):
         return
 
     largest = float(jnp.max(rates))
     if largest > 1.0:
         raise ValueError(
-            "Expected natgrad_lr to lie in (0, 1] for a DualVariationalGaussian, "
+            f"Expected natgrad_lr to lie in (0, 1] for a {type(model).__name__}, "
             "whose site update is a convex combination. The supplied schedule reaches "
             f"{largest} within the first {num_iters} iterations."
         )
