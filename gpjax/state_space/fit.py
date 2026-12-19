@@ -13,7 +13,8 @@ from gpjax.state_space._validation import (
     sort_state_space_data,
     validate_state_space_data,
 )
-from gpjax.state_space.objectives import state_space_mll
+from gpjax.state_space.objectives import markov_elbo, state_space_mll
+from gpjax.state_space.variational import MarkovVariationalGaussian
 
 
 def _prepare_data(train_data: Dataset, observation_mask=None):
@@ -198,3 +199,89 @@ def fit(
     if key is not None:
         fit_kwargs["key"] = key
     return gpx.fit(**fit_kwargs)
+
+
+def fit_natgrads(
+    *,
+    model,
+    train_data: Dataset,
+    optim,
+    natgrad_lr=0.5,
+    observation_mask=None,
+    key=None,
+    num_iters: int = 100,
+    batch_size: int = -1,
+    beta_floor: float = 1e-8,
+    log_rate: int = 10,
+    verbose: bool = True,
+    unroll: int = 1,
+    safe: bool = True,
+):
+    """Fit a state-space model with CVI natural gradients and Optax.
+
+    Validates and sorts the training data in time, wraps a ``JointModel`` in
+    :class:`~gpjax.state_space.MarkovVariationalGaussian` if needed, and
+    delegates to :func:`gpjax.fit_natgrads` using ``-markov_elbo``.
+
+    Rejects ``batch_size != -1`` because the temporal Kalman smoother runs
+    over the full sorted time grid.
+
+    Example:
+        >>> import jax.numpy as jnp
+        >>> import optax as ox
+        >>> import gpjax as gpx
+        >>> from gpjax.state_space import fit_natgrads
+        >>>
+        >>> X = jnp.linspace(0.0, 3.0, 12).reshape(-1, 1)
+        >>> y = (jnp.sin(X) > 0.0).astype(jnp.float64)
+        >>> prior = gpx.gps.Prior(
+        ...     mean_function=gpx.mean_functions.Zero(),
+        ...     kernel=gpx.kernels.Matern32(lengthscale=1.0, variance=1.0),
+        ... )
+        >>> model = prior * gpx.likelihoods.Bernoulli()
+        >>> fitted, history = fit_natgrads(
+        ...     model=model,
+        ...     train_data=gpx.Dataset(X=X, y=y),
+        ...     optim=ox.adam(1e-2),
+        ...     natgrad_lr=0.5,
+        ...     num_iters=3,
+        ...     verbose=False,
+        ... )
+        >>> bool(jnp.all(jnp.isfinite(history)))
+        True
+    """
+    if batch_size != -1:
+        raise ValueError(
+            "state_space.fit_natgrads requires full-batch optimisation "
+            f"(batch_size=-1); got batch_size={batch_size}."
+        )
+    sorted_data, sorted_mask = _prepare_data(train_data, observation_mask)
+    if isinstance(model, MarkovVariationalGaussian):
+        variational_model = model
+    else:
+        variational_model = MarkovVariationalGaussian(
+            model=model,
+            inducing_inputs=sorted_data.X,
+            observation_mask=sorted_mask,
+        )
+
+    def objective(family, data):
+        return -markov_elbo(family, data, observation_mask=sorted_mask)
+
+    fit_kwargs = dict(
+        model=variational_model,
+        objective=objective,
+        train_data=sorted_data,
+        optim=optim,
+        natgrad_lr=natgrad_lr,
+        num_iters=num_iters,
+        batch_size=-1,
+        beta_floor=beta_floor,
+        log_rate=log_rate,
+        verbose=verbose,
+        unroll=unroll,
+        safe=safe,
+    )
+    if key is not None:
+        fit_kwargs["key"] = key
+    return gpx.fit_natgrads(**fit_kwargs)

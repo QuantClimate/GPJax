@@ -12,6 +12,7 @@ def test_state_space_package_imports():
         "TruncatedPeriodic",
         "fit",
         "fit_lbfgs",
+        "fit_natgrads",
         "fit_scipy",
         "markov_elbo",
         "state_space_mll",
