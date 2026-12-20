@@ -91,6 +91,7 @@ code, use [skgp](https://skgp.quantclimate.com/)
 
 ### Applied modelling
 
+> - [**Extreme Value Modelling**](https://gpjax.quantclimate.com/examples/extreme_values.html)
 > - [**Gaussian Processes Barycentres**](https://gpjax.quantclimate.com/examples/barycentres.html)
 > - [**Graph Kernels**](https://gpjax.quantclimate.com/examples/graph_kernels.html)
 > - [**Heteroscedastic Inference**](https://gpjax.quantclimate.com/examples/heteroscedastic_inference.html)
