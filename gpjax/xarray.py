@@ -56,6 +56,7 @@ from jaxtyping import Float
 import lineax as lx
 import numpy as np
 
+from gpjax._constants import Constant as C
 from gpjax.dataset import Dataset
 from gpjax.distributions import GaussianDistribution
 from gpjax.typing import (
@@ -91,7 +92,6 @@ class _AllMissingObject:
 Columns = dict[str, np.ndarray]
 TimeOrigin = np.datetime64 | _CFTimeDatetime
 
-_SECONDS_PER_DAY = 86_400.0
 _ALL_MISSING_OBJECT = _AllMissingObject()
 
 
@@ -982,7 +982,7 @@ def _encode_cftime(
                 f"but the spec was built with calendar {expected_calendar!r}"
             )
         else:
-            days[i] = (value - origin).total_seconds() / _SECONDS_PER_DAY
+            days[i] = (value - origin).total_seconds() / C.SECONDS_PER_DAY
     return days
 
 
