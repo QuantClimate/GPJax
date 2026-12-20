@@ -140,11 +140,13 @@ def fit(
 
     model = _prepare_model(model, train_data)
 
-    def loss(model: eqx.Module, batch: Dataset) -> ScalarFloat:
-        return objective(model, batch)
+    params, static = eqx.partition(model, eqx.is_inexact_array)
+
+    def loss(params: eqx.Module, batch: Dataset) -> ScalarFloat:
+        return objective(eqx.combine(params, static), batch)
 
     # Initialise optimiser state.
-    opt_state = optim.init(eqx.filter(model, eqx.is_inexact_array))
+    opt_state = optim.init(params)
 
     # Mini-batch random keys to scan over. The scan has one more iteration,
     # which only evaluates the objective of the model after the last step.
@@ -161,13 +163,10 @@ def fit(
     # iterate whose objective is finite, and the index of that iterate (-1 if
     # there is none).
     def step(carry, key_and_index):
-        model, opt_state, last_finite_params, last_finite_index = carry
+        params, opt_state, last_finite_params, last_finite_index = carry
         key, index = key_and_index
 
-        loss_val, grads = eqx.filter_value_and_grad(loss)(
-            model, mini_batch_or_all_data(key)
-        )
-        params = eqx.filter(model, eqx.is_inexact_array)
+        loss_val, grads = jax.value_and_grad(loss)(params, mini_batch_or_all_data(key))
         finite = jnp.isfinite(loss_val)
         last_finite_params = _select(finite, params, last_finite_params)
         last_finite_index = jnp.where(finite, index, last_finite_index)
@@ -176,27 +175,19 @@ def fit(
         is_step = index < num_iters
         updates, new_opt_state = optim.update(grads, opt_state, params)
         opt_state = _select(is_step, new_opt_state, opt_state)
-        model = eqx.combine(
-            _select(
-                is_step,
-                eqx.filter(eqx.apply_updates(model, updates), eqx.is_inexact_array),
-                params,
-            ),
-            model,
-        )
+        params = _select(is_step, eqx.apply_updates(params, updates), params)
 
-        carry = model, opt_state, last_finite_params, last_finite_index
+        carry = params, opt_state, last_finite_params, last_finite_index
         return carry, loss_val
 
     # Optimisation scan.
     scan = vscan if verbose else jax.lax.scan
 
     # Optimisation loop.
-    params, static = eqx.partition(model, eqx.is_inexact_array)
     indices = jnp.arange(num_iters + 1)
-    (model, _, last_finite_params, last_finite_index), losses = scan(
+    (params, _, last_finite_params, last_finite_index), losses = scan(
         step,
-        (model, opt_state, params, jnp.full((), -1, dtype=indices.dtype)),
+        (params, opt_state, params, jnp.full((), -1, dtype=indices.dtype)),
         (iter_keys, indices),
         unroll=unroll,
     )
@@ -206,11 +197,7 @@ def fit(
     # iterate whose objective is finite.
     use_last_finite = (last_finite_index >= 0) & (last_finite_index < num_iters)
     model = eqx.combine(
-        _select(
-            use_last_finite,
-            last_finite_params,
-            eqx.filter(model, eqx.is_inexact_array),
-        ),
+        _select(use_last_finite, last_finite_params, params),
         static,
     )
     _warn_if_last_finite_iterate_returned(use_last_finite, "fit")
@@ -688,9 +675,10 @@ def fit_natgrads(
     # Split once, before the scan: the exponential-family coordinates are driven by
     # the natural-gradient rule and everything else by `optim`.
     variational, hyper = partition_variational(model)
+    hyper_params, hyper_static = eqx.partition(hyper, eqx.is_inexact_array)
 
     # Initialise optimiser state on the hyperparameter partition only.
-    opt_state = optim.init(eqx.filter(hyper, eqx.is_inexact_array))
+    opt_state = optim.init(hyper_params)
 
     # Mini-batch random keys to scan over.
     iter_keys = jr.split(key, num_iters)
@@ -699,13 +687,13 @@ def fit_natgrads(
     # Python-level check on a static object, so only the resolved value is traced.
     schedule = natgrad_lr if callable(natgrad_lr) else (lambda _: natgrad_lr)
 
-    def hyper_loss(hyper, variational, batch):
-        model = eqx.combine(variational, hyper)
+    def hyper_loss(hyper_params, variational, batch):
+        model = eqx.combine(variational, hyper_params, hyper_static)
         return objective(model, batch)
 
     # Optimisation step.
     def step(carry, iteration_and_key):
-        variational, hyper, opt_state = carry
+        variational, hyper_params, opt_state = carry
         iteration, iter_key = iteration_and_key
 
         if batch_size != -1:
@@ -716,7 +704,7 @@ def fit_natgrads(
         # (a) natural-gradient step on the exponential-family coordinates.
         variational, loss_val = natural_gradient_step(
             variational,
-            hyper,
+            eqx.combine(hyper_params, hyper_static),
             batch,
             objective,
             # Coerced to the default float type so that an integer step size, or a
@@ -729,13 +717,11 @@ def fit_natgrads(
         )
 
         # (b) Optax step on hyperparameters and inducing inputs, at the updated q.
-        _, grads = eqx.filter_value_and_grad(hyper_loss)(hyper, variational, batch)
-        updates, opt_state = optim.update(
-            grads, opt_state, eqx.filter(hyper, eqx.is_inexact_array)
-        )
-        hyper = eqx.apply_updates(hyper, updates)
+        grads = jax.grad(hyper_loss)(hyper_params, variational, batch)
+        updates, opt_state = optim.update(grads, opt_state, hyper_params)
+        hyper_params = eqx.apply_updates(hyper_params, updates)
 
-        carry = variational, hyper, opt_state
+        carry = variational, hyper_params, opt_state
         return carry, loss_val
 
     # Optimisation scan. `jax.lax.scan` has no `log_rate`, so it is bound only on the
@@ -743,14 +729,14 @@ def fit_natgrads(
     scan = functools.partial(vscan, log_rate=log_rate) if verbose else jax.lax.scan
 
     # Optimisation loop.
-    (variational, hyper, _), history = scan(
+    (variational, hyper_params, _), history = scan(
         step,
-        (variational, hyper, opt_state),
+        (variational, hyper_params, opt_state),
         (jnp.arange(num_iters), iter_keys),
         unroll=unroll,
     )
 
-    return eqx.combine(variational, hyper), history
+    return eqx.combine(variational, hyper_params, hyper_static), history
 
 
 def get_batch(train_data: Dataset, batch_size: int, key: KeyArray) -> Dataset:

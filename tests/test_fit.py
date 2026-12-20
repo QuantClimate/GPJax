@@ -543,6 +543,43 @@ def test_fit_runs_on_each_kernel(make_kernel) -> None:
     assert jnp.all(jnp.isfinite(history))
 
 
+class _KernelWithMetadata(RBF):
+    metadata: object
+
+    def __init__(self, metadata: object):
+        super().__init__()
+        self.metadata = metadata
+
+
+@pytest.mark.filterwarnings("ignore:X is not of type float64")
+@pytest.mark.filterwarnings("ignore:y is not of type float64")
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+@pytest.mark.parametrize("metadata", [0.5, object()], ids=["float", "object"])
+@pytest.mark.parametrize("run_fit", [fit, fit_natgrads])
+def test_fitters_preserve_non_array_leaves(run_fit, metadata, dtype) -> None:
+    x = jnp.linspace(-2.0, 2.0, 12, dtype=dtype).reshape(-1, 1)
+    data = Dataset(X=x, y=jnp.sin(x))
+    kernel = _KernelWithMetadata(metadata)
+    model = Prior(kernel=kernel, mean_function=Constant()) * Gaussian()
+    q = VariationalGaussian(model=model, inducing_inputs=x[::3])
+    q = jtu.tree_map(
+        lambda leaf: leaf.astype(dtype) if eqx.is_inexact_array(leaf) else leaf, q
+    )
+
+    trained, history = run_fit(
+        model=q,
+        objective=_negative_elbo,
+        train_data=data,
+        optim=ox.adam(0.01),
+        num_iters=3,
+        verbose=False,
+    )
+
+    assert trained.model.prior.kernel.metadata is metadata
+    assert history.shape == (3,)
+    assert jnp.all(jnp.isfinite(history))
+
+
 # A fit of 3 iterations: this test checks only that each fitter runs.
 @pytest.mark.filterwarnings("ignore::scipy.optimize.OptimizeWarning")
 # A graph kernel takes vertex indices, which are integers.

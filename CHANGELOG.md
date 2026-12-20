@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `fit` and `fit_natgrads` now preserve plain Python floats and other non-array
+  leaves in custom modules during optimisation
+  ([#855](https://github.com/QuantClimate/GPJax/pull/855)).
+
 ## [1.4.0] — 2026-12-19
 
 ### Added
