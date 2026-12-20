@@ -58,6 +58,17 @@ GPJax into the package it is today.
 
 # Supported methods and interfaces
 
+GPJax supports extreme-value modelling for block maxima with the `GEV` and
+`HeteroscedasticGEV` likelihoods. It also supports gridded data with
+`gpjax.xarray` and linear-time state-space models with `gpjax.state_space`. For
+a task-by-task overview, see the
+[Climate and spatial workflows](https://gpjax.quantclimate.com/climate_and_spatial.html)
+guide.
+
+For a scikit-learn-style workflow on Polars or pandas DataFrames without JAX
+code, use [skgp](https://skgp.quantclimate.com/)
+([source](https://github.com/QuantClimate/GPJax/blob/main/skgp/README.md)).
+
 ## Notebook examples
 
 ### Getting started
@@ -80,9 +91,11 @@ GPJax into the package it is today.
 
 ### Applied modelling
 
+> - [**Extreme Value Modelling**](https://gpjax.quantclimate.com/examples/extreme_values.html)
 > - [**Gaussian Processes Barycentres**](https://gpjax.quantclimate.com/examples/barycentres.html)
 > - [**Graph Kernels**](https://gpjax.quantclimate.com/examples/graph_kernels.html)
 > - [**Heteroscedastic Inference**](https://gpjax.quantclimate.com/examples/heteroscedastic_inference.html)
+> - [**Infilling Global Surface Temperature**](https://gpjax.quantclimate.com/examples/infilling_surface_temperature.html)
 > - [**Multi-Output Gaussian Processes**](https://gpjax.quantclimate.com/examples/multioutput.html)
 > - [**Orthogonal Additive Kernels**](https://gpjax.quantclimate.com/examples/oak.html)
 > - [**Gaussian Processes for Vector Fields and Ocean Current Modelling**](https://gpjax.quantclimate.com/examples/oceanmodelling.html)
@@ -141,6 +154,17 @@ conda install --channel conda-forge gpjax
 > ```python
 > python -c 'import gpjax; print(gpjax.__version__)'
 > ```
+
+## Optional extras
+
+To read gridded, labelled data with `gpjax.xarray`, install the `xarray` extra:
+
+```bash
+pip install "gpjax[xarray]"
+```
+
+`import gpjax` does not import `xarray`, so the core installation does not
+change.
 
 
 

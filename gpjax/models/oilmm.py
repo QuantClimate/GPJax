@@ -22,6 +22,7 @@ import jax.random as jr
 from jaxtyping import Array, Float
 import lineax as lx
 
+from gpjax._constants import Constant as C
 from gpjax.conditioning import Posterior
 from gpjax.distributions import GaussianDistribution
 from gpjax.parameters import NonNegativeReal, PositiveReal, Real, val
@@ -86,7 +87,9 @@ class OrthogonalMixingMatrix(eqx.Module):
         self.num_latent_gps = num_latent_gps
 
         # Unconstrained latent representation (small init for stability)
-        self.U_latent = Real(jr.normal(key, (num_outputs, num_latent_gps)) * 0.1)
+        self.U_latent = Real(
+            jr.normal(key, (num_outputs, num_latent_gps)) * C.OILMM_INITIAL_MIXING_STD
+        )
 
         # Scaling diagonal (init to 1)
         self.S = PositiveReal(jnp.ones(num_latent_gps))
@@ -95,7 +98,9 @@ class OrthogonalMixingMatrix(eqx.Module):
         # obs_noise_variance is strictly positive (sigma^2 > 0)
         self.obs_noise_variance = PositiveReal(jnp.array(1.0))
         # Softplus cannot train D from 0; 1e-2 is 1% of the start sigma^2.
-        self.latent_noise_variance = NonNegativeReal(jnp.full(num_latent_gps, 1e-2))
+        self.latent_noise_variance = NonNegativeReal(
+            jnp.full(num_latent_gps, C.OILMM_INITIAL_LATENT_NOISE_VARIANCE)
+        )
 
     @property
     def U(self) -> Float[Array, "P M"]:
@@ -722,7 +727,9 @@ def create_oilmm_from_data(
     output_cov = jnp.cov(Y, rowvar=False)  # column-centred empirical cov [P, P]
     eigvals, eigvecs = jnp.linalg.eigh(output_cov)  # ascending
     top_eigvecs = eigvecs[:, ::-1][:, :num_latent_gps]  # [P, M]
-    top_eigvals = jnp.clip(eigvals[::-1][:num_latent_gps], min=1e-6)  # [M]
+    top_eigvals = jnp.clip(
+        eigvals[::-1][:num_latent_gps], min=C.OILMM_EIGENVALUE_FLOOR
+    )  # [M]
 
     model = eqx.tree_at(
         lambda m: (m.mixing_matrix.U_latent, m.mixing_matrix.S),
