@@ -29,6 +29,7 @@ import numpy as np
 import numpyro.distributions as npd
 from paramax import AbstractUnwrappable
 
+from gpjax._constants import Constant as C
 from gpjax.distributions import (
     GaussianDistribution,
     GeneralisedExtremeValue,
@@ -806,8 +807,6 @@ class StudentT(AbstractLikelihood):
 LatentDistribution = npd.MultivariateNormal | GaussianDistribution
 ParameterLike = float | int | Float[Array, ""] | AbstractUnwrappable
 
-_GEV_SHAPE_BOUNDS = (-0.5, 0.5)
-
 
 def _check_inside(
     value: tp.Any, low: float, high: float | None, name: str, hint: str
@@ -846,7 +845,7 @@ def _gev_shape_parameter(shape: ParameterLike) -> AbstractUnwrappable:
     """
     if isinstance(shape, AbstractUnwrappable):
         return shape
-    low, high = _GEV_SHAPE_BOUNDS
+    low, high = C.GEV_SHAPE_LOWER, C.GEV_SHAPE_UPPER
     _check_inside(
         shape,
         low,
@@ -1490,7 +1489,7 @@ def inv_probit(x: Float[Array, " *N"]) -> Float[Array, " *N"]:
     Returns:
         ``Float[Array, "*N"]``: The inverse probit of the input vector.
     """
-    jitter = 1e-3  # To ensure output is in interval (0, 1).
+    jitter = C.INV_PROBIT_JITTER  # To ensure output is in interval (0, 1).
     return 0.5 * (1.0 + jsp.special.erf(x / jnp.sqrt(2.0))) * (1 - 2 * jitter) + jitter
 
 

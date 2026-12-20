@@ -16,6 +16,7 @@ import jax
 import jax.numpy as jnp
 from jaxtyping import Float
 
+from gpjax._constants import Constant as C
 from gpjax.kernels.additive.oak import _newton_girard
 from gpjax.kernels.base import val
 from gpjax.typing import Array
@@ -62,8 +63,9 @@ def _sobol_integral_matrix(
     ell_sq = jnp.square(lengthscale)
 
     # Guard against numerically inactive dimensions
-    _EPS = 1e-6
-    inactive = (lengthscale < _EPS) | (sigma_sq < _EPS)
+    inactive = (lengthscale < C.SOBOL_INACTIVE_TOLERANCE) | (
+        sigma_sq < C.SOBOL_INACTIVE_TOLERANCE
+    )
 
     a = x_train[:, None]  # (N, 1)  -- left training point
     b = x_train[None, :]  # (1, N)  -- right training point

@@ -19,6 +19,8 @@ import jax
 import jax.numpy as jnp
 import jax.scipy.special as jsp
 
+from gpjax._constants import Constant as C
+
 
 def _large_c_scaled_ive(c, truncation_order: int):
     """Forward recurrence for Ĩ_k(c) = e^{-c} I_k(c), seeded by i0e/i1e.
@@ -116,7 +118,7 @@ def _stable_scaled_ive(c, truncation_order: int):
 
     def small_branch(c_):
         return jax.lax.cond(
-            c_ <= 1e-8,
+            c_ <= C.BESSEL_SMALL_ARG_THRESHOLD,
             lambda cc: _tiny_c_series_scaled_ive(cc, truncation_order),
             lambda cc: _miller_downward_scaled_ive(cc, truncation_order),
             c_,

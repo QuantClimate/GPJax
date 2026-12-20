@@ -20,6 +20,7 @@ import jax.numpy as jnp
 from jaxtyping import Float
 from paramax import AbstractUnwrappable
 
+from gpjax._constants import Constant as C
 from gpjax.kernels.base import AbstractKernel, val
 from gpjax.kernels.computations import (
     AbstractKernelComputation,
@@ -103,7 +104,7 @@ class ArcCosine(AbstractKernel):
         y_y = self._weighted_prod(y, y)
 
         cos_theta = x_y / jnp.sqrt(x_x * y_y)
-        jitter = 1e-15  # improve numerical stability
+        jitter = C.ARCCOSINE_JITTER  # improve numerical stability
         theta = jnp.arccos(jitter + (1 - 2 * jitter) * cos_theta)
 
         K = self._J(theta)
