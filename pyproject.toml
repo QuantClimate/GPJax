@@ -242,10 +242,19 @@ help = "Test docstring examples"
 cmd = "uv run --extra docs sphinx-build -b html docs docs/_build/html"
 help = "Build the Sphinx/MyST-NB docs (executes + caches notebooks)"
 
+[tool.poe.tasks.docs-check]
+cmd = "uv run --extra docs sphinx-build -W --keep-going -b html docs docs/_build/html"
+env = { GPJAX_DOCS_NO_EXEC = "1" }
+help = "Check Sphinx structure, links, and directives without executing notebooks"
+
 [tool.poe.tasks.docs-ci]
 cmd = "uv run --extra docs sphinx-build -W --keep-going -b html docs docs/_build/html"
 env = { GPJAX_DOCS_CI = "1" }
 help = "Build docs in smoke mode, warnings-as-errors (CI gate)"
+
+[tool.poe.tasks.check-kernelspecs]
+cmd = "python docs/scripts/check_kernelspecs.py"
+help = "Check that example notebooks use the canonical Python 3 kernelspec"
 
 [tool.poe.tasks.docs-serve]
 sequence = [
@@ -393,8 +402,9 @@ incompatible-attribute-override = "ignore"
 # relax rules only for GPJax's code; all other code gets the full set.
 fix = true
 cache-dir = "~/.cache/ruff"
-# The example notebooks moved under docs/, so "docs/" now covers them too.
-exclude = ["docs/"]
+# Exclude built docs and non-notebook helper scripts; example notebooks in
+# docs/examples/ stay lintable via pre-commit and explicit ruff runs.
+exclude = ["docs/_build/", "docs/conf.py", "docs/scripts/", "docs/examples/data/"]
 # The pre-commit hooks give ruff explicit file paths; this keeps `exclude` in
 # force for them too.
 force-exclude = true
@@ -496,3 +506,6 @@ convention = "google"
 # A test shows its values as literals, so a number in a comparison is fine.
 "tests/**" = ["F722", "PLR0917", "PLR2004", "PLW0108", "RUF002", "RUF003"]
 "skgp/tests/**" = ["PLR0917", "PLR2004"]
+# Example notebooks intentionally end cells with bare expressions (B018), use
+# jaxtyping strings (F722), math Unicode (RUF002/RUF003), and literal constants.
+"docs/examples/**" = ["B018", "F722", "PLR0917", "PLR2004", "RUF002", "RUF003"]

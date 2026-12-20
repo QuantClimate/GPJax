@@ -60,10 +60,7 @@ import jax.numpy as jnp
 import jax.random as jr
 from jaxtyping import install_import_hook
 import matplotlib as mpl
-from matplotlib.colors import (
-    LinearSegmentedColormap,
-    LogNorm,
-)
+from matplotlib.colors import LogNorm
 import matplotlib.pyplot as plt
 import numpy as np
 import optax as ox
@@ -96,19 +93,6 @@ with install_import_hook("gpjax", "beartype.beartype"):
 key = jr.key(42)
 gpx.plotting.use_style()
 cols = mpl.rcParams["axes.prop_cycle"].by_key()["color"]
-
-# Cohesive sequential and diverging colourmaps built from the Calibrated Ledger
-# palette: paper (#faf9f7), oxblood wash (#f4e7e4), oxblood (#8a332e / #5f231f),
-# ink (#2a2320), and ledger blue (#2a72c9).
-LEDGER_INK = "#2a2320"
-LEDGER_SEQ = LinearSegmentedColormap.from_list(
-    "ledger_seq",
-    ["#faf9f7", "#f4e7e4", "#cf918b", "#8a332e", "#5f231f", "#2a2320"],
-)
-LEDGER_DIV = LinearSegmentedColormap.from_list(
-    "ledger_div",
-    ["#19477d", "#2a72c9", "#9ec1ea", "#faf9f7", "#d49a94", "#8a332e", "#5f231f"],
-)
 
 # %% [markdown]
 # ## Block maxima and the GEV distribution
@@ -267,18 +251,18 @@ observed["max_rainfall"][:, gap_lat, gap_lon] = np.nan
 fig, (ax_elev, ax_mean, ax_std) = plt.subplots(1, 3, figsize=(15, 4), sharey=True)
 
 coarse["elevation"].plot(
-    ax=ax_elev, cmap=LEDGER_SEQ, cbar_kwargs={"label": "Elevation [m]"}
+    ax=ax_elev, cmap="ledger_seq", cbar_kwargs={"label": "Elevation [m]"}
 )
 ax_elev.set_title("Terrain elevation")
 
 observed["max_rainfall"].mean("year").plot(
-    ax=ax_mean, cmap=LEDGER_SEQ, cbar_kwargs={"label": "Sample mean [mm]"}
+    ax=ax_mean, cmap="ledger_seq", cbar_kwargs={"label": "Sample mean [mm]"}
 )
 ax_mean.set_title("Observed 25-year mean maximum")
 ax_mean.set_ylabel("")
 
 observed["max_rainfall"].std("year").plot(
-    ax=ax_std, cmap=LEDGER_SEQ, cbar_kwargs={"label": "Sample std [mm]"}
+    ax=ax_std, cmap="ledger_seq", cbar_kwargs={"label": "Sample std [mm]"}
 )
 ax_std.set_title("Observed 25-year std of maxima")
 ax_std.set_ylabel("")
@@ -484,7 +468,7 @@ def add_gap_box(ax):
             fill=False,
             linestyle="--",
             linewidth=1.5,
-            edgecolor=LEDGER_INK,
+            edgecolor=gpx.plotting.LEDGER_INK,
         )
     )
 
@@ -496,19 +480,19 @@ error_lim = 35.0
 fig, (ax10, ax100, ax_err) = plt.subplots(1, 3, figsize=(15, 4), sharey=True)
 
 rl10_gev_median.plot(
-    ax=ax10, cmap=LEDGER_SEQ, cbar_kwargs={"label": "10-yr return level [mm]"}
+    ax=ax10, cmap="ledger_seq", cbar_kwargs={"label": "10-yr return level [mm]"}
 )
 ax10.set_title("10-year return level median")
 
 rl100_gev_median.plot(
-    ax=ax100, cmap=LEDGER_SEQ, cbar_kwargs={"label": "100-yr return level [mm]"}
+    ax=ax100, cmap="ledger_seq", cbar_kwargs={"label": "100-yr return level [mm]"}
 )
 ax100.set_title("100-year return level median")
 ax100.set_ylabel("")
 
 (rl100_gev_median - true_rl100).plot(
     ax=ax_err,
-    cmap=LEDGER_DIV,
+    cmap="ledger_div",
     vmin=-error_lim,
     vmax=error_lim,
     cbar_kwargs={"label": "Median minus truth [mm]"},
@@ -576,7 +560,7 @@ fig, (ax_rp, ax_prob) = plt.subplots(1, 2, figsize=(11, 4), sharey=True)
 
 rp_gev_median.plot(
     ax=ax_rp,
-    cmap=LEDGER_SEQ.reversed(),
+    cmap="ledger_seq_r",
     norm=LogNorm(
         vmin=max(2.0, float(rp_gev_median.min())),
         vmax=float(rp_gev_median.max()),
@@ -588,7 +572,7 @@ add_gap_box(ax_rp)
 
 exceedance_prob_pct.plot(
     ax=ax_prob,
-    cmap=LEDGER_SEQ,
+    cmap="ledger_seq",
     cbar_kwargs={"label": "Annual exceedance prob. [%]"},
 )
 ax_prob.set_title(f"Annual probability of exceeding {hazard_threshold:.0f} mm")
@@ -806,12 +790,12 @@ glue("het-rp-max", f"{float(rp_het_median.max()):.1f}", display=False)
 # %% mystnb={"figure": {"caption": "Heteroscedastic GEV posterior on the fine grid: inferred GEV scale median (left), 100-year return level error on the same colour scale as the constant-scale model (centre), and 90% credible interval width for the 100-year return level (right).", "name": "fig-extreme-values-heteroscedastic-comparison"}}
 fig, (ax_sig, ax_err, ax_ci) = plt.subplots(1, 3, figsize=(15, 4), sharey=True)
 
-sigma_het_grid.plot(ax=ax_sig, cmap=LEDGER_SEQ, cbar_kwargs={"label": "Scale [mm]"})
+sigma_het_grid.plot(ax=ax_sig, cmap="ledger_seq", cbar_kwargs={"label": "Scale [mm]"})
 ax_sig.set_title("Inferred GEV scale")
 
 (rl100_het_median - true_rl100).plot(
     ax=ax_err,
-    cmap=LEDGER_DIV,
+    cmap="ledger_div",
     vmin=-error_lim,
     vmax=error_lim,
     cbar_kwargs={"label": "Median minus truth [mm]"},
@@ -820,7 +804,7 @@ ax_err.set_title("100-year return level error")
 ax_err.set_ylabel("")
 
 rl100_het_width.plot(
-    ax=ax_ci, cmap=LEDGER_SEQ, cbar_kwargs={"label": "90% CI width [mm]"}
+    ax=ax_ci, cmap="ledger_seq", cbar_kwargs={"label": "90% CI width [mm]"}
 )
 ax_ci.set_title("100-year return level 90% CI width")
 ax_ci.set_ylabel("")
@@ -882,7 +866,7 @@ for ax, (label, site_lat, site_lon) in zip(axes, sites, strict=True):
         curve_periods,
         true_curve,
         "--",
-        color=LEDGER_INK,
+        color=gpx.plotting.LEDGER_INK,
         linewidth=1.8,
         label="Truth",
     )

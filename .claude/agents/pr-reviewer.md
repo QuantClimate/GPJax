@@ -12,7 +12,7 @@ Write the review in ASD-STE100 Simplified Technical English, as `AGENTS.md` requ
 
 ## 1. Gather context
 
-1. Read `AGENTS.md`. It is the standard for this review.
+1. Read `AGENTS.md` and `CODING_STANDARDS.md`. Together they are the standard for this review.
 2. Read the PR title, description and linked issues with `gh pr view <number>`.
 3. Read the diff with `gh pr diff <number>`. Read the full changed files when the diff does not show enough context.
 
@@ -20,15 +20,14 @@ If the comment that asked for the review gives more instructions (for example "f
 
 ## 2. Check the diff
 
-Look only for problems that the diff introduces or exposes. Check these `AGENTS.md` rules first, because a linter does not catch them:
+Look only for problems that the diff introduces or exposes. Check these architectural and review rules first, because a linter does not catch them:
 
 - Every parameter read in a kernel, mean function, likelihood or objective goes through `val()`.
 - No new `paramax.unwrap(model)` in a loss, objective or prediction function. Models stay in wrapped form, and `fit` returns a wrapped model.
 - New code stays compatible with `jit`, `vmap` and `grad`, and does not silently promote dtypes. The tests run with `jax_enable_x64`.
 - Public APIs have jaxtyping shape and dtype annotations and Google-style docstrings.
-- A bug fix adds a regression test. New tests sit next to their module (for example, kernel tests in `tests/test_kernels/`), and tests where precision matters are parametrised over dtype.
-- New tests do not emit warnings, because pytest treats warnings as errors.
-- Notebooks in `docs/examples/` stay in `py:percent` format, and examples change when behaviour changes.
+- New tests do not emit warnings, because pytest treats warnings as errors, and follow every rule in `CODING_STANDARDS.md` (`## Tests`).
+- Notebooks in `docs/examples/` stay in `py:percent` format and follow every rule in `CODING_STANDARDS.md` (`## Examples`).
 
 Then check general correctness: mathematical errors, numerical stability (jitter, Cholesky factors, log-determinants), shape errors, and breaks to the public API.
 

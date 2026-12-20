@@ -38,6 +38,12 @@ import logging
 # matplotlib's font fallback messages.
 logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)
 
+# %% tags=["remove-cell"]
+import os
+
+# Smoke-render flag: set GPJAX_DOCS_CI=1 to shrink optimisation for fast CI builds.
+ci = os.environ.get("GPJAX_DOCS_CI") == "1"
+
 # %%
 # Enable Float64 for more stable matrix inversions.
 import time
@@ -282,7 +288,7 @@ frozen_family = eqx.combine(
     variational_partition, paramax.non_trainable(hyper_partition)
 )
 
-adam_iterations = 2000
+adam_iterations = 100 if ci else 2000
 _, adam_history = gpx.fit(
     model=frozen_family,
     objective=negative_elbo,
@@ -300,12 +306,8 @@ print(f"Adam's final ELBO gap after {adam_iterations} steps: {float(adam_gap[-1]
 print(f"Natural-gradient gap after one step: {natgrad_gap:.3e}")
 
 fig, ax = plt.subplots(figsize=(6, 3))
-ax.plot(
-    iteration_index + 1, jnp.maximum(adam_gap, 1e-16), color=cols[0], label="Adam"
-)
-ax.scatter(
-    [1], [max(natgrad_gap, 1e-16)], color=cols[1], label="Natural gradient"
-)
+ax.plot(iteration_index + 1, jnp.maximum(adam_gap, 1e-16), color=cols[0], label="Adam")
+ax.scatter([1], [max(natgrad_gap, 1e-16)], color=cols[1], label="Natural gradient")
 ax.set(xscale="log", yscale="log", xlabel="Iteration", ylabel="ELBO gap (nats)")
 clean_legend(ax)
 
@@ -403,17 +405,23 @@ print(f"inducing inputs: {banana_inducing.shape}")
 # %%
 # The log-linear ramp, 1e-4 -> 1e-1 over K = 100 iterations, as an Optax
 # schedule handed straight to `natgrad_lr`.
-num_iterations = 1000
+num_iterations = 80 if ci else 1000
 batch_size = 256
 natgrad_schedule = ox.exponential_decay(
-    init_value=1e-4, transition_steps=100, decay_rate=1000.0, end_value=1e-1
+    init_value=1e-4,
+    transition_steps=20 if ci else 100,
+    decay_rate=1000.0,
+    end_value=1e-1,
 )
 
 
 def timed_fit(run):
     """Run twice: the first call pays JIT compilation, the second is steady state."""
+    start = time.perf_counter()
     model, history = run()
     history.block_until_ready()
+    if ci:
+        return model, history, time.perf_counter() - start
     start = time.perf_counter()
     model, history = run()
     history.block_until_ready()
@@ -463,7 +471,7 @@ print(
 # runs is timed) and depend on the machine.
 
 # %%
-smoothing_window = 25
+smoothing_window = 10 if ci else 25
 
 
 def smooth(history):
@@ -614,9 +622,7 @@ for max_backoff in [0, 3, 5, 7, 10]:
         max_backoff=max_backoff,
     )
     smallest_trial = 100.0 * 0.5**max_backoff
-    root = val(
-        eqx.combine(stepped, overconfident_hyper).variational_root_covariance
-    )
+    root = val(eqx.combine(stepped, overconfident_hyper).variational_root_covariance)
     outcome = "finite" if bool(jnp.all(jnp.isfinite(root))) else "NaN"
     print(
         f"  max_backoff = {max_backoff:2d}  smallest trial gamma = "
