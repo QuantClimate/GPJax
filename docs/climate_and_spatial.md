@@ -9,7 +9,7 @@ and example notebooks.
 | --- | --- | --- |
 | Gridded data and chunked prediction | [`gpjax.xarray`](reference/xarray.md), [`UnitSphere`](#gpjax.xarray.UnitSphere), [`Cyclic`](#gpjax.xarray.Cyclic), [`Standardise`](#gpjax.xarray.Standardise) | [Working with Gridded Data](examples/xarray_workflow.py) |
 | Global infilling and area-weighted uncertainty | [`from_xarray`](#gpjax.xarray.from_xarray), [`GridSpec`](#gpjax.xarray.GridSpec), joint posterior samples | [Infilling Global Surface Temperature](examples/infilling_surface_temperature.py) |
-| Extreme events and return levels | [`GEV`](#gpjax.likelihoods.GEV), [`HeteroscedasticGEV`](#gpjax.likelihoods.HeteroscedasticGEV), [`gev_return_level`](#gpjax.distributions.gev_return_level), [`gev_return_period`](#gpjax.distributions.gev_return_period), [`Poisson`](#gpjax.likelihoods.Poisson) | [Count Data Regression](examples/poisson.py) |
+| Extreme events and return levels | [`GEV`](#gpjax.likelihoods.GEV), [`HeteroscedasticGEV`](#gpjax.likelihoods.HeteroscedasticGEV), [`gev_return_level`](#gpjax.distributions.gev_return_level), [`gev_return_period`](#gpjax.distributions.gev_return_period), [`Poisson`](#gpjax.likelihoods.Poisson) | [Spatial Extreme Value Modelling](examples/extreme_values.py), [Count Data Regression](examples/poisson.py) |
 | Long climate time series | [`StateSpacePrior`](#gpjax.state_space.StateSpacePrior), [`TruncatedPeriodic`](#gpjax.state_space.TruncatedPeriodic) | [State-Space (Markovian) Gaussian Processes](examples/state_space_gps.py) |
 | Coupled multi-output and vector fields | [`OILMMModel`](#gpjax.models.OILMMModel), [`create_oilmm`](#gpjax.models.create_oilmm) | [Scalable Multi-Output GPs with OILMM](examples/oilmm.py), [Ocean Current Modelling](examples/oceanmodelling.py) |
 | DataFrame and scikit-learn workflow without JAX | [skgp](https://skgp.quantclimate.com/) | [skgp documentation](https://skgp.quantclimate.com/) |
@@ -43,6 +43,21 @@ coordinate transform applies during training and prediction:
   year or hour of day, onto a circle with sine and cosine features.
 - [`Standardise`](#gpjax.xarray.Standardise) centres and scales continuous
   covariates using training statistics.
+
+[`from_xarray`](#gpjax.xarray.from_xarray) also supports two common climate-data
+patterns directly:
+
+- **Non-standard calendars (`cftime`):** Time coordinates can use either NumPy
+  `datetime64` or `cftime` calendars such as `noleap` and `360_day` (including
+  dates past year 2262). Both encode to float days since the earliest training
+  timestamp without importing `cftime` as a required dependency.
+- **Multi-variable targets:** Pass a sequence of variable names (for example,
+  `target=["u", "v"]`) to build a multi-output [`Dataset`](#gpjax.dataset.Dataset)
+  with shape `(N, P)` for coupled models such as
+  [`OILMMModel`](#gpjax.models.OILMMModel) or [`ICMKernel`](#gpjax.kernels.ICMKernel).
+  [`GridSpec.to_xarray`](#gpjax.xarray.GridSpec.to_xarray) and
+  [`GridSpec.predict`](#gpjax.xarray.GridSpec.predict) return `<target>_mean`,
+  `<target>_variance`, and joint posterior samples for every target variable.
 
 See [Working with Gridded Data](examples/xarray_workflow.py) for a full
 end-to-end example.
@@ -81,7 +96,9 @@ posterior uncertainty, call
 [`GEV.return_level_samples`](#gpjax.likelihoods.GEV.return_level_samples) or
 [`GEV.return_period_samples`](#gpjax.likelihoods.GEV.return_period_samples) (and
 the matching methods on
-[`HeteroscedasticGEV`](#gpjax.likelihoods.HeteroscedasticGEV)).
+[`HeteroscedasticGEV`](#gpjax.likelihoods.HeteroscedasticGEV)). See
+[Spatial Extreme Value Modelling](examples/extreme_values.py) for a full spatial
+example comparing constant-scale and heteroscedastic GEV fits.
 
 For extreme event counts, such as storm counts or threshold exceedances, use the
 [`Poisson`](#gpjax.likelihoods.Poisson) likelihood with MCMC or variational
