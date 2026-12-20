@@ -16,6 +16,7 @@ from numpyro.distributions.transforms import (
     Transform,
 )
 
+from gpjax._constants import Constant as C
 from gpjax.typing import Array
 
 
@@ -107,7 +108,7 @@ def fit_normalising_flow(x_col: Array) -> ComposeTransform:
     x = jnp.asarray(x_col)
 
     # Step 1-2: Shift to positive then log-transform
-    offset = -x.min() + 1e-3
+    offset = -x.min() + C.NORMALISING_FLOW_SHIFT_OFFSET
     log_values = jnp.log(x + offset)
 
     # Step 3: Standardise the log-transformed values

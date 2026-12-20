@@ -84,6 +84,13 @@ Priors, posteriors and the marginal likelihood from first principles.
 The canonical end-to-end workflow, start to finish.
 :::
 
+:::{grid-item-card} {octicon}`globe` Climate and spatial workflows
+:link: climate_and_spatial
+:link-type: doc
+
+Gridded xarray data, global infilling, extremes, time series, and ocean fields.
+:::
+
 :::{grid-item-card} {octicon}`book` API reference
 :link: reference/index
 :link-type: doc
@@ -147,6 +154,7 @@ If you use GPJax in your research, please cite our [JOSS paper](https://joss.the
 installation
 design
 sharp_bits
+climate_and_spatial
 examples/intro_to_gps
 examples/intro_to_kernels
 examples/regression
@@ -175,6 +183,7 @@ examples/oilmm
 :maxdepth: 1
 
 examples/barycentres
+examples/extreme_values
 examples/graph_kernels
 examples/heteroscedastic_inference
 examples/infilling_surface_temperature

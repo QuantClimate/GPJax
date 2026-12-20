@@ -36,6 +36,7 @@ from numpyro.distributions.util import (
 )
 from scipy.special import zeta
 
+from gpjax._constants import Constant as C
 from gpjax.linalg import cholesky_factor, logdet, logdet_from_factor
 from gpjax.typing import (
     Array,
@@ -331,22 +332,16 @@ def _kl_divergence(q: GaussianDistribution, p: GaussianDistribution) -> ScalarFl
     return (mahalanobis - n_dim - logdet_q + logdet_p + trace) / 2.0
 
 
-_SERIES_THRESHOLD = 0.05
 _LOG1P_RATIO_COEFFICIENTS = tuple((-1.0) ** k / (k + 1) for k in range(15))
 _EXPM1_RATIO_COEFFICIENTS = tuple(1.0 / math.factorial(k + 1) for k in range(11))
-_EULER_GAMMA = 0.5772156649015329
 _ZETA_FROM_2 = tuple(float(zeta(k)) for k in range(2, 21))
 _LOG_GAMMA_RATIO_COEFFICIENTS = (
-    _EULER_GAMMA,
+    C.EULER_GAMMA,
     *(z / k for k, z in enumerate(_ZETA_FROM_2, start=2)),
 )
 _LOG_GAMMA_DIFFERENCE_COEFFICIENTS = tuple(
     z * (2.0**k - 2.0) / k for k, z in enumerate(_ZETA_FROM_2, start=2)
 )
-
-_CONTINUATION_LOWER_U = -5.0
-_CONTINUATION_UPPER_T = 1e-2
-_CDF_UNDERFLOW_U = -8.0
 
 
 def _as_arrays(*values: RealLike) -> tuple[Array, ...]:
@@ -369,7 +364,7 @@ def _log1p_ratio(w: Array) -> Array:
     replaces the direct form near zero, and the two-sided ``where`` keeps the
     branch that is not used out of the gradient.
     """
-    small = jnp.abs(w) < _SERIES_THRESHOLD
+    small = jnp.abs(w) < C.GEV_SERIES_THRESHOLD
     w_small = jnp.where(small, w, 0.0)
     w_large = jnp.where(small, 1.0, w)
     return jnp.where(
@@ -385,7 +380,7 @@ def _expm1_ratio(a: Array) -> Array:
     As for :func:`_log1p_ratio`, a Taylor series replaces the direct form near
     zero, so the value and the gradient are finite at ``a = 0``.
     """
-    small = jnp.abs(a) < _SERIES_THRESHOLD
+    small = jnp.abs(a) < C.GEV_SERIES_THRESHOLD
     a_small = jnp.where(small, a, 0.0)
     a_large = jnp.where(small, 1.0, a)
     return jnp.where(
@@ -417,7 +412,9 @@ def _exact_log_density(z: Array, xi: Array) -> Array:
 
 def _upper_junction_t(xi: Array) -> Array:
     r"""The value of ``t = 1 + xi z`` at the upper junction (used for ``xi < 0``)."""
-    return _CONTINUATION_UPPER_T * jnp.maximum(1.0 + xi, _CONTINUATION_UPPER_T)
+    return C.GEV_CONTINUATION_UPPER_T * jnp.maximum(
+        1.0 + xi, C.GEV_CONTINUATION_UPPER_T
+    )
 
 
 def _continued_log_density(z: Array, xi: Array) -> Array:
@@ -432,7 +429,7 @@ def _continued_log_density(z: Array, xi: Array) -> Array:
     At a junction, the value and the first derivatives with respect to ``z``
     and ``xi`` agree on the two sides.
     """
-    u_lo = _CONTINUATION_LOWER_U
+    u_lo = C.GEV_CONTINUATION_LOWER_U
     z_lo = u_lo * _expm1_ratio(xi * u_lo)
     value_lo = -(1.0 + xi) * u_lo - math.exp(-u_lo)
     slope_lo = (math.exp(-u_lo) - (1.0 + xi)) * jnp.exp(-xi * u_lo)
@@ -467,7 +464,7 @@ def _tail_probabilities(z: Array, xi: Array) -> tuple[Array, Array]:
     ``1 - F`` is computed as ``-expm1(-exp(-u))``, so small exceedance
     probabilities keep their relative accuracy.
     """
-    z_underflow = _CDF_UNDERFLOW_U * _expm1_ratio(xi * _CDF_UNDERFLOW_U)
+    z_underflow = C.GEV_CDF_UNDERFLOW_U * _expm1_ratio(xi * C.GEV_CDF_UNDERFLOW_U)
     below = z < z_underflow
     above = (xi < 0.0) & (1.0 + xi * z <= 0.0)
     inside = ~(below | above)
@@ -499,7 +496,7 @@ def _standard_mean(xi: Array) -> Array:
     r"""Return ``(Gamma(1 - xi) - 1) / xi``; ``gamma`` at 0 and ``inf`` for ``xi >= 1``."""
     exists = xi < 1.0
     xi = jnp.where(exists, xi, 0.0)
-    small = jnp.abs(xi) < _SERIES_THRESHOLD
+    small = jnp.abs(xi) < C.GEV_SERIES_THRESHOLD
     xi_small = jnp.where(small, xi, 0.0)
     xi_large = jnp.where(small, 0.5, xi)
     log_gamma_ratio = _horner(xi_small, _LOG_GAMMA_RATIO_COEFFICIENTS)
@@ -515,7 +512,7 @@ def _standard_variance(xi: Array) -> Array:
     """
     exists = xi < 0.5
     xi = jnp.where(exists, xi, 0.0)
-    small = jnp.abs(xi) < _SERIES_THRESHOLD
+    small = jnp.abs(xi) < C.GEV_SERIES_THRESHOLD
     xi_small = jnp.where(small, xi, 0.0)
     xi_large = jnp.where(small, 0.25, xi)
     log_gamma = xi_small * _horner(xi_small, _LOG_GAMMA_RATIO_COEFFICIENTS)
