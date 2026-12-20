@@ -229,6 +229,38 @@ def test_fit_scipy_returns_the_last_finite_iterate():
     assert history[-1] < history[0]
 
 
+def test_fit_scipy_returns_the_scipy_result_and_calls_the_callback():
+    data = Dataset(X=jnp.zeros((1, 1)), y=jnp.zeros((1, 1)))
+
+    def objective(model, data):
+        return (val(model.weight) - 3.0) ** 2
+
+    calls = []
+    _, history, result = fit_scipy(
+        model=_Scalar(0.0),
+        objective=objective,
+        train_data=data,
+        verbose=False,
+        return_result=True,
+        callback=lambda iteration, value: calls.append((iteration, value)),
+    )
+    assert result.success
+    assert result.nit == len(history) - 1
+    assert isinstance(result.message, str)
+    assert [i for i, _ in calls] == list(range(1, result.nit + 1))
+    assert jnp.allclose(jnp.array([v for _, v in calls]), history[1:])
+
+    # Without the keyword, the two return values stay as before.
+    assert (
+        len(
+            fit_scipy(
+                model=_Scalar(0.0), objective=objective, train_data=data, verbose=False
+            )
+        )
+        == 2
+    )
+
+
 def test_fit_returns_the_last_finite_iterate():
     # With SGD at step size 0.1, w_k = 3 - 3 * 0.8^k. Thus w_4 = 1.7712 is the
     # last iterate below 2, and the objective is NaN from w_5 on.

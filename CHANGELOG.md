@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`fit_scipy` reports how L-BFGS-B stopped**
+  ([#838](https://github.com/QuantClimate/GPJax/issues/838)). With
+  `return_result=True`, `fit_scipy` returns `(model, history, result)`, where
+  `result` is SciPy's `OptimizeResult` (`success`, `nit`, `message`, ...). A new
+  `callback(iteration, objective)` argument is called after each iteration.
+
 ## [1.5.0] — 2026-12-20
 
 ### Added
