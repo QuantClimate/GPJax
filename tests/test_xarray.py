@@ -14,6 +14,8 @@
 # ==============================================================================
 """Tests for the xarray bridge, exercised only through `gpjax.xarray`."""
 
+from dataclasses import dataclass
+import datetime
 import subprocess
 import sys
 
@@ -704,3 +706,413 @@ def test_scatter_rejects_values_that_do_not_match_the_grid(field):
         spec.scatter(np.zeros((3, data.n)), name="x")
     with pytest.raises(ValueError, match="dims"):
         spec.scatter(np.zeros(data.n), name="x", dims=("sample",))
+
+
+# --- cftime calendars --------------------------------------------------------
+
+_NOLEAP_MONTH_DAYS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+
+@dataclass(frozen=True)
+class _FakeCFTime:
+    """Minimal duck-typed cftime datetime for tests without cftime installed."""
+
+    year: int
+    month: int
+    day: int
+    hour: int = 0
+    minute: int = 0
+    second: int = 0
+    calendar: str = "noleap"
+
+    def _day_number(self) -> int:
+        if self.calendar == "360_day":
+            return self.year * 360 + (self.month - 1) * 30 + (self.day - 1)
+        if self.calendar == "noleap":
+            return (
+                self.year * 365
+                + sum(_NOLEAP_MONTH_DAYS[: self.month - 1])
+                + (self.day - 1)
+            )
+        raise ValueError(f"unsupported fake calendar {self.calendar!r}")
+
+    def _subday(self) -> datetime.timedelta:
+        return datetime.timedelta(
+            hours=self.hour, minutes=self.minute, seconds=self.second
+        )
+
+    def _key(self) -> tuple[int, int, int, int, int, int]:
+        return (
+            self.year,
+            self.month,
+            self.day,
+            self.hour,
+            self.minute,
+            self.second,
+        )
+
+    def __lt__(self, other: object) -> bool:
+        if not isinstance(other, _FakeCFTime) or other.calendar != self.calendar:
+            raise TypeError("cannot compare dates from different calendars")
+        return self._key() < other._key()
+
+    def __sub__(self, other: object) -> datetime.timedelta:
+        if not isinstance(other, _FakeCFTime) or other.calendar != self.calendar:
+            raise TypeError("cannot subtract dates from different calendars")
+        return datetime.timedelta(days=self._day_number() - other._day_number()) + (
+            self._subday() - other._subday()
+        )
+
+
+def _cftime_dataset(times, lats=(10.0, 20.0)) -> xr.Dataset:
+    time_array = np.empty(len(times), dtype=object)
+    time_array[:] = list(times)
+    values = np.arange(len(times) * len(lats), dtype=float).reshape(
+        len(times), len(lats)
+    )
+    return xr.Dataset(
+        {"t2m": (("time", "lat"), values, {"units": "K"})},
+        coords={"time": time_array, "lat": np.asarray(lats, dtype=float)},
+    )
+
+
+@pytest.mark.parametrize(
+    ("calendar", "expected_year_days"),
+    [("noleap", 365.0), ("360_day", 360.0)],
+)
+def test_cftime_inputs_become_fractional_days_since_earliest(
+    calendar, expected_year_days
+):
+    # Unsorted times with sub-day offsets and a one-year span.
+    t_mid = _FakeCFTime(2500, 1, 2, hour=12, calendar=calendar)
+    t_start = _FakeCFTime(2500, 1, 1, calendar=calendar)
+    t_next_year = _FakeCFTime(2501, 1, 1, hour=6, calendar=calendar)
+    dataset = _cftime_dataset([t_mid, t_start, t_next_year], lats=(10.0,))
+
+    data, spec = from_xarray(dataset, target="t2m", inputs=["time"])
+
+    assert spec.time_origins["time"] == t_start
+    np.testing.assert_allclose(data.X[:, 0], [1.5, 0.0, expected_year_days + 0.25])
+
+
+def test_cftime_missing_entries_are_dropped_when_dropna_true():
+    t0 = _FakeCFTime(2000, 1, 1, calendar="noleap")
+    t1 = _FakeCFTime(2000, 1, 3, calendar="noleap")
+    dataset = _cftime_dataset([t0, None, t1, np.nan], lats=(10.0, 20.0))
+
+    data, spec = from_xarray(dataset, target="t2m", inputs=["time", "lat"])
+
+    assert spec.time_origins["time"] == t0
+    assert spec.n_dropped == 4
+    assert data.n == 4
+    np.testing.assert_array_equal(data.X[:, 0], [0.0, 0.0, 2.0, 2.0])
+
+
+def test_cftime_missing_entries_raise_when_dropna_false():
+    t0 = _FakeCFTime(2000, 1, 1, calendar="360_day")
+    dataset = _cftime_dataset([t0, None], lats=(10.0,))
+
+    with pytest.raises(ValueError, match="1 cell"):
+        from_xarray(dataset, target="t2m", inputs=["time"], dropna=False)
+
+
+@pytest.mark.parametrize("missing", [[None, None], [None, np.nan]])
+def test_cftime_all_missing_input_raises_clearly(missing):
+    dataset = _cftime_dataset(missing, lats=(10.0,))
+
+    with pytest.raises(ValueError, match="no cells"):
+        from_xarray(dataset, target="t2m", inputs=["time"])
+    with pytest.raises(ValueError, match="2 cell"):
+        from_xarray(dataset, target="t2m", inputs=["time"], dropna=False)
+
+
+def test_cftime_mixed_calendars_in_training_are_rejected():
+    times = [
+        _FakeCFTime(2000, 1, 1, calendar="noleap"),
+        _FakeCFTime(2000, 1, 2, calendar="360_day"),
+    ]
+    dataset = _cftime_dataset(times, lats=(10.0,))
+
+    with pytest.raises(ValueError, match=r"noleap.*360_day"):
+        from_xarray(dataset, target="t2m", inputs=["time"])
+
+
+def test_cftime_mixed_with_non_cftime_in_training_is_rejected():
+    times = [_FakeCFTime(2000, 1, 1, calendar="noleap"), "2000-01-02"]
+    dataset = _cftime_dataset(times, lats=(10.0,))
+
+    with pytest.raises(TypeError, match="time"):
+        from_xarray(dataset, target="t2m", inputs=["time"])
+
+
+def test_cftime_target_is_rejected():
+    times = np.empty(2, dtype=object)
+    times[:] = [
+        _FakeCFTime(2000, 1, 1, calendar="noleap"),
+        _FakeCFTime(2000, 1, 2, calendar="noleap"),
+    ]
+    dataset = xr.Dataset({"stamp": (("site",), times)}, coords={"site": [0.0, 1.0]})
+
+    with pytest.raises(TypeError, match="stamp"):
+        from_xarray(dataset, target="stamp", inputs=["site"])
+
+
+def test_cftime_inputs_for_and_to_xarray_round_trip_preserves_coords():
+    t0 = _FakeCFTime(2000, 1, 1, calendar="noleap")
+    t1 = _FakeCFTime(2000, 1, 3, calendar="noleap")
+    train = _cftime_dataset([t0, t1], lats=(10.0, 20.0))
+    _, spec = from_xarray(train, target="t2m", inputs=["time", "lat"])
+
+    t_before = _FakeCFTime(1999, 12, 31, calendar="noleap")
+    t_after = _FakeCFTime(2000, 1, 5, hour=12, calendar="noleap")
+    grid = _cftime_dataset([t_before, None, t_after], lats=(10.0,)).drop_vars("t2m")
+
+    test_inputs, test_spec = spec.inputs_for(grid)
+    out = test_spec.to_xarray(
+        _diagonal_gaussian(
+            np.arange(test_inputs.shape[0], dtype=float),
+            np.ones(test_inputs.shape[0]),
+        )
+    )
+
+    np.testing.assert_allclose(test_inputs[:, 0], [-1.0, 4.5])
+    assert list(out.coords["time"].values) == [t_before, None, t_after]
+    assert np.isnan(out["t2m_mean"][1, 0])
+    assert float(out["t2m_mean"][0, 0]) == 0.0
+    assert float(out["t2m_mean"][2, 0]) == 1.0
+
+
+@pytest.mark.parametrize(
+    ("calendar", "period"),
+    [("noleap", 365.0), ("360_day", 360.0)],
+)
+def test_cftime_with_cyclic_and_standardise_transforms(calendar, period):
+    t0 = _FakeCFTime(2000, 1, 1, calendar=calendar)
+    t_mid = _FakeCFTime(2000, 7, 1, calendar=calendar)
+    t_year = _FakeCFTime(2001, 1, 1, calendar=calendar)
+    dataset = _cftime_dataset([t0, t_mid, t_year], lats=(10.0, 20.0))
+
+    data_cyc, spec_cyc = from_xarray(
+        dataset,
+        target="t2m",
+        inputs=["time", "lat"],
+        transforms=[Cyclic("time", period=period), Standardise(["lat"])],
+    )
+
+    assert spec_cyc.columns == ("time_sin", "time_cos", "lat")
+    # t0 and t_year are one calendar year apart, so their cyclic encodings match.
+    np.testing.assert_allclose(data_cyc.X[0, :2], [0.0, 1.0], atol=1e-12)
+    np.testing.assert_allclose(data_cyc.X[4, :2], [0.0, 1.0], atol=1e-12)
+
+    data_std, spec_std = from_xarray(
+        dataset, target="t2m", inputs=["time"], transforms=[Standardise(["time"])]
+    )
+    np.testing.assert_allclose(data_std.X.mean(axis=0), 0.0, atol=1e-12)
+    np.testing.assert_allclose(data_std.X.std(axis=0), 1.0)
+    reproduced, _ = spec_std.inputs_for(dataset.drop_vars("t2m"))
+    # time has length 3; training repeated each time step over the 2 latitudes.
+    np.testing.assert_allclose(reproduced, data_std.X[::2])
+
+
+def test_cftime_predict_works_on_eager_and_dask_grids():
+    pytest.importorskip("dask")
+    t0 = _FakeCFTime(2000, 1, 1, calendar="360_day")
+    t1 = _FakeCFTime(2000, 1, 2, calendar="360_day")
+    t2 = _FakeCFTime(2000, 1, 4, calendar="360_day")
+    train = _cftime_dataset([t0, t1, t2], lats=(10.0, 20.0))
+    _, spec = from_xarray(
+        train,
+        target="t2m",
+        inputs=["time", "lat"],
+        transforms=[Cyclic("time", period=360.0), Standardise(["lat"])],
+    )
+
+    # Include an all-missing time slice so one Dask block has only None entries.
+    grid = _cftime_dataset([t0, None, t2], lats=(10.0, 20.0))
+    test_inputs, test_spec = spec.inputs_for(grid.drop_vars("t2m"))
+    expected = test_spec.to_xarray(_toy_predict_fn(test_inputs))
+
+    eager = spec.predict(_toy_predict_fn, grid.drop_vars("t2m"), chunk_size=2)
+    xr.testing.assert_allclose(eager, expected)
+    assert list(eager.coords["time"].values) == [t0, None, t2]
+    assert np.isnan(eager["t2m_mean"][1]).all()
+
+    calls = []
+
+    def predict_fn(inputs):
+        calls.append(inputs.shape)
+        return _toy_predict_fn(inputs)
+
+    lazy = spec.predict(predict_fn, grid.chunk({"time": 1}), chunk_size=2)
+    assert lazy["t2m_mean"].chunks == ((1, 1, 1), (2,))
+    assert calls == []
+    computed = lazy.compute()
+    xr.testing.assert_allclose(computed, expected)
+    assert list(computed.coords["time"].values) == [t0, None, t2]
+
+
+def test_cftime_mismatched_calendar_is_rejected_in_inputs_for_and_predict():
+    train = _cftime_dataset(
+        [
+            _FakeCFTime(2000, 1, 1, calendar="noleap"),
+            _FakeCFTime(2000, 1, 2, calendar="noleap"),
+        ],
+        lats=(10.0,),
+    )
+    _, spec = from_xarray(train, target="t2m", inputs=["time"])
+    other_calendar = _cftime_dataset(
+        [_FakeCFTime(2000, 1, 1, calendar="360_day")], lats=(10.0,)
+    )
+
+    with pytest.raises(ValueError, match=r"360_day.*noleap"):
+        spec.inputs_for(other_calendar)
+    with pytest.raises(ValueError, match=r"360_day.*noleap"):
+        spec.predict(_toy_predict_fn, other_calendar)
+
+
+def test_cftime_vs_datetime64_and_numeric_mismatches_raise_type_error(field):
+    cftime_train = _cftime_dataset(
+        [
+            _FakeCFTime(2000, 1, 1, calendar="noleap"),
+            _FakeCFTime(2000, 1, 2, calendar="noleap"),
+        ],
+        lats=(10.0,),
+    )
+    _, cftime_spec = from_xarray(cftime_train, target="t2m", inputs=["time"])
+
+    dt64_grid = xr.Dataset(
+        coords={"time": np.array(["2000-01-01"], dtype="datetime64[ns]")}
+    )
+    numeric_grid = xr.Dataset(coords={"time": [0.0, 1.0]})
+    string_grid = xr.Dataset(coords={"time": np.array(["bad"], dtype=object)})
+
+    with pytest.raises(TypeError, match=r"cftime.*datetime64"):
+        cftime_spec.inputs_for(dt64_grid)
+    with pytest.raises(TypeError, match=r"cftime.*datetime64"):
+        cftime_spec.predict(_toy_predict_fn, dt64_grid)
+    with pytest.raises(TypeError, match="time"):
+        cftime_spec.inputs_for(numeric_grid)
+    with pytest.raises(TypeError, match="time"):
+        cftime_spec.predict(_toy_predict_fn, numeric_grid)
+    with pytest.raises(TypeError, match="time"):
+        cftime_spec.inputs_for(string_grid)
+
+    _, dt64_spec = from_xarray(field, target="t2m", inputs=["time"])
+    with pytest.raises(TypeError, match=r"datetime64.*cftime"):
+        dt64_spec.inputs_for(cftime_train)
+
+    _, numeric_spec = from_xarray(field, target="t2m", inputs=["lat"])
+    cftime_lat = xr.Dataset(
+        coords={
+            "lat": np.array([_FakeCFTime(2000, 1, 1, calendar="noleap")], dtype=object)
+        }
+    )
+    with pytest.raises(TypeError, match=r"lat.*cftime"):
+        numeric_spec.inputs_for(cftime_lat)
+
+
+def test_gpjax_xarray_works_without_cftime_installed():
+    probe = (
+        "import sys; sys.modules['cftime'] = None; "
+        "import gpjax.xarray; assert hasattr(gpjax.xarray, 'from_xarray')"
+    )
+
+    subprocess.run([sys.executable, "-c", probe], check=True)
+
+
+@pytest.mark.parametrize(
+    ("calendar", "year_days"),
+    [("noleap", 365.0), ("360_day", 360.0)],
+)
+def test_real_cftime_end_to_end_including_post_2262_and_dask(calendar, year_days):
+    pytest.importorskip("cftime")
+    pytest.importorskip("dask")
+
+    # Multi-century dates past the np.datetime64[ns] 2262 limit.
+    times = xr.date_range(
+        "2500-01-01", periods=4, freq="90D", calendar=calendar, use_cftime=True
+    )
+    lats = np.array([10.0, 20.0])
+    train = xr.Dataset(
+        {"t2m": (("time", "lat"), np.arange(8.0).reshape(4, 2), {"units": "K"})},
+        coords={"time": times, "lat": lats},
+    )
+    data, spec = from_xarray(
+        train,
+        target="t2m",
+        inputs=["time", "lat"],
+        transforms=[Cyclic("time", period=year_days), Standardise(["lat"])],
+    )
+
+    assert spec.time_origins["time"] == times[0]
+    assert data.X.shape == (8, 3)
+
+    later_times = xr.date_range(
+        "2501-01-01", periods=3, freq="90D", calendar=calendar, use_cftime=True
+    )
+    pred_grid = xr.Dataset(
+        {"mask_var": (("time", "lat"), np.ones((3, 2)))},
+        coords={"time": later_times, "lat": lats},
+    )
+    test_inputs, test_spec = spec.inputs_for(pred_grid)
+    # 2501-01-01 is exactly one calendar year after 2500-01-01.
+    np.testing.assert_allclose(test_inputs[0, :2], [0.0, 1.0], atol=1e-12)
+
+    out = test_spec.to_xarray(_toy_predict_fn(test_inputs))
+    xr.testing.assert_identical(out.coords["time"], pred_grid.coords["time"])
+
+    eager = spec.predict(_toy_predict_fn, pred_grid, chunk_size=2)
+    xr.testing.assert_allclose(eager, out)
+    xr.testing.assert_identical(eager.coords["time"], pred_grid.coords["time"])
+
+    lazy = spec.predict(_toy_predict_fn, pred_grid.chunk({"time": 2}), chunk_size=2)
+    assert lazy["t2m_mean"].chunks == ((2, 1), (2,))
+    computed = lazy.compute()
+    xr.testing.assert_allclose(computed, out)
+    xr.testing.assert_identical(computed.coords["time"], pred_grid.coords["time"])
+
+
+def test_real_cftime_calendar_aliases_and_mismatches(field):
+    cftime = pytest.importorskip("cftime")
+
+    train = xr.Dataset(
+        {"t2m": (("time",), [1.0, 2.0])},
+        coords={
+            "time": np.array(
+                [
+                    cftime.DatetimeNoLeap(2000, 1, 1),
+                    cftime.DatetimeNoLeap(2000, 1, 2, 12),
+                ],
+                dtype=object,
+            )
+        },
+    )
+    data, spec = from_xarray(train, target="t2m", inputs=["time"])
+    np.testing.assert_allclose(data.X[:, 0], [0.0, 1.5])
+
+    # "365_day" normalises to "noleap" in cftime, so prediction succeeds.
+    alias_grid = xr.Dataset(
+        coords={
+            "time": np.array(
+                [cftime.datetime(2000, 1, 3, calendar="365_day")], dtype=object
+            )
+        }
+    )
+    alias_inputs, _ = spec.inputs_for(alias_grid)
+    np.testing.assert_allclose(alias_inputs[:, 0], [2.0])
+
+    wrong_cal = xr.Dataset(
+        coords={"time": np.array([cftime.Datetime360Day(2000, 1, 3)], dtype=object)}
+    )
+    with pytest.raises(ValueError, match=r"360_day.*noleap"):
+        spec.inputs_for(wrong_cal)
+
+    dt64_grid = xr.Dataset(
+        coords={"time": np.array(["2000-01-03"], dtype="datetime64[ns]")}
+    )
+    with pytest.raises(TypeError, match=r"cftime.*datetime64"):
+        spec.inputs_for(dt64_grid)
+
+    _, dt64_spec = from_xarray(field, target="t2m", inputs=["time"])
+    with pytest.raises(TypeError, match=r"datetime64.*cftime"):
+        dt64_spec.inputs_for(train)
