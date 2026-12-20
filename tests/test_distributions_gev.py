@@ -32,7 +32,7 @@ from scipy import (
     stats,
 )
 
-import gpjax.distributions as gpd
+from gpjax._constants import Constant as C
 from gpjax.distributions import (
     GeneralisedExtremeValue,
     gev_return_level,
@@ -79,19 +79,19 @@ def _evaluate(method, continuation, unconstrained, loc, scale, xi):
 
 
 def _upper_junction_t(xi):
-    return gpd._CONTINUATION_UPPER_T * (1.0 + xi)
+    return C.GEV_CONTINUATION_UPPER_T * (1.0 + xi)
 
 
 def _is_between_the_junctions(z, xi):
     t = 1.0 + xi * z
     u = z if xi == 0.0 else np.log(np.abs(t)) / xi
-    above_lower_junction = u >= gpd._CONTINUATION_LOWER_U
+    above_lower_junction = u >= C.GEV_CONTINUATION_LOWER_U
     below_upper_junction = (xi >= 0.0) | (t >= _upper_junction_t(xi))
     return (t > 0.0) & above_lower_junction & below_upper_junction
 
 
 def _junctions(xi):
-    lower_u = gpd._CONTINUATION_LOWER_U
+    lower_u = C.GEV_CONTINUATION_LOWER_U
     lower = lower_u if xi == 0.0 else float(np.expm1(xi * lower_u) / xi)
     return [lower, (_upper_junction_t(xi) - 1.0) / xi] if xi < 0.0 else [lower]
 

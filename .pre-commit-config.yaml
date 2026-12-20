@@ -10,13 +10,19 @@ repos:
         entry: uv run --frozen ruff check
         language: system
         types: [python]
-        files: ^(gpjax|tests|benchmarks|skgp)/
+        files: ^(gpjax|tests|benchmarks|skgp|docs/examples)/
       - id: ruff-format
         name: ruff format
         entry: uv run --frozen ruff format
         language: system
         types: [python]
-        files: ^(gpjax|tests|benchmarks)/
+        files: ^(gpjax|tests|benchmarks|docs/examples)/
+      - id: check-kernelspecs
+        name: check example kernelspecs
+        entry: uv run --frozen python docs/scripts/check_kernelspecs.py
+        language: system
+        types: [python]
+        files: ^docs/examples/[^/]+\.py$
       - id: ruff-format-skgp
         name: ruff format (skgp)
         entry: uv run --frozen ruff format

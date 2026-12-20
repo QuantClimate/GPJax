@@ -890,7 +890,7 @@ wheels = [
 
 [[package]]
 name = "gpjax"
-version = "1.4.0"
+version = "1.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "equinox" },
@@ -949,6 +949,7 @@ dev = [
     { name = "dask" },
     { name = "hypothesis" },
     { name = "jupytext" },
+    { name = "matplotlib" },
     { name = "mktestdocs" },
     { name = "networkx" },
     { name = "poethepoet" },
@@ -1019,6 +1020,7 @@ dev = [
     { name = "dask", specifier = ">=2024.1" },
     { name = "hypothesis", specifier = ">=6.148.2" },
     { name = "jupytext" },
+    { name = "matplotlib", specifier = ">=3.7.1" },
     { name = "mktestdocs", specifier = ">=0.2.1" },
     { name = "networkx" },
     { name = "poethepoet", specifier = ">=0.37.0" },

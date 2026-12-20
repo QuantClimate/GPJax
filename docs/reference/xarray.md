@@ -1,8 +1,9 @@
 # xarray
 
 Convert labelled xarray data to a {class}`~gpjax.dataset.Dataset` and map
-predictions back onto the grid. Requires the optional extra:
-`pip install "gpjax[xarray]"`.
+predictions back onto the grid. Both single-variable and multi-variable targets
+(for example, coupled fields for OILMM or coregionalisation models) are
+supported. Requires the optional extra: `pip install "gpjax[xarray]"`.
 
 ```{eval-rst}
 .. currentmodule:: gpjax.xarray

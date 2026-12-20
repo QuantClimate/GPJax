@@ -16,6 +16,7 @@ import jax.numpy as jnp
 from jaxtyping import Float
 import numpyro.distributions as npd
 
+from gpjax._constants import Constant as C
 from gpjax.typing import (
     Array,
     ScalarFloat,
@@ -69,4 +70,4 @@ def euclidean_distance(x: Float[Array, " D"], y: Float[Array, " D"]) -> ScalarFl
     Returns:
         ScalarFloat: The euclidean distance between the inputs.
     """
-    return jnp.sqrt(jnp.maximum(squared_distance(x, y), 1e-36))
+    return jnp.sqrt(jnp.maximum(squared_distance(x, y), C.EUCLIDEAN_DISTANCE_FLOOR))
