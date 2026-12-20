@@ -24,6 +24,14 @@ except ImportError:
 from collections.abc import Callable
 
 import equinox as eqx
+from jax import config
+import jax.numpy as jnp
+import jax.random as jr
+import lineax as lx
+from numpyro.distributions import Distribution as NumpyroDistribution
+import paramax
+import pytest
+
 from gpjax.dataset import Dataset
 from gpjax.distributions import GaussianDistribution
 from gpjax.gps import (
@@ -51,13 +59,6 @@ from gpjax.mean_functions import (
     Constant,
     Zero,
 )
-from jax import config
-import jax.numpy as jnp
-import jax.random as jr
-import lineax as lx
-from numpyro.distributions import Distribution as NumpyroDistribution
-import paramax
-import pytest
 
 # Enable Float64 for more stable matrix inversions.
 config.update("jax_enable_x64", True)
@@ -656,6 +657,29 @@ class TestMultiOutputValidation:
         lik = Gaussian()
         with pytest.raises(ValueError, match="MultiOutputGaussian"):
             prior * lik
+
+
+class _IdentityMean(AbstractMeanFunction):
+    def __call__(self, x):
+        return x
+
+
+@pytest.mark.parametrize("covariance", ["dense", "diagonal"])
+def test_multi_output_prior_repeats_the_mean_for_each_output(covariance):
+    from gpjax.kernels.multioutput.icm import ICMKernel
+    from gpjax.parameters import CoregionalizationMatrix
+
+    coreg = CoregionalizationMatrix(num_outputs=2, rank=1, key=jr.key(0))
+    kernel = ICMKernel(base_kernel=RBF(), coregionalization_matrix=coreg)
+    prior = Prior(mean_function=_IdentityMean(), kernel=kernel)
+    inputs = jnp.linspace(0.0, 1.0, 5).reshape(-1, 1)
+
+    dist = prior.predict(inputs, covariance=covariance)
+
+    # Blocked order, as ExactPosterior uses: all inputs of output 1, then output 2.
+    assert jnp.array_equal(dist.mean, jnp.tile(inputs.squeeze(), 2))
+    assert dist.variance.shape == (10,)
+    assert dist.sample(jr.key(1)).shape == (10,)
 
 
 def test_predict_diagonal_returns_diagonal_operator():

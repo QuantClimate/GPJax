@@ -17,6 +17,14 @@
 import subprocess
 import sys
 
+import jax
+import jax.numpy as jnp
+import jax.random as jr
+import lineax as lx
+import numpy as np
+import pytest
+import xarray as xr
+
 from gpjax.dataset import Dataset
 from gpjax.distributions import GaussianDistribution
 from gpjax.xarray import (
@@ -25,14 +33,6 @@ from gpjax.xarray import (
     UnitSphere,
     from_xarray,
 )
-import jax
-import jax.numpy as jnp
-import jax.random as jr
-import lineax as lx
-import numpy as np
-import pytest
-
-import xarray as xr
 
 
 @pytest.fixture
@@ -187,6 +187,15 @@ def test_non_numeric_input_is_rejected(field):
 
     with pytest.raises(TypeError, match="station"):
         from_xarray(field, target="t2m", inputs=["station"])
+
+
+def test_timedelta_input_is_rejected():
+    # A forecast lead time, as cfgrib opens it for ECMWF data.
+    step = np.array([6, 12], dtype="timedelta64[h]").astype("timedelta64[ns]")
+    dataset = xr.Dataset({"t2m": (("step",), [1.0, 2.0])}, coords={"step": step})
+
+    with pytest.raises(TypeError, match=r"'step'.*timedelta64"):
+        from_xarray(dataset, target="t2m", inputs=["step"])
 
 
 def test_inputs_for_the_training_grid_reproduces_training_inputs(field):
@@ -388,6 +397,7 @@ def test_an_all_nat_datetime_input_raises_clearly(field):
     "values",
     [
         np.array(["2020-01-01", "2020-01-02"], dtype="datetime64[ns]"),
+        np.array([6, 12], dtype="timedelta64[h]"),
         np.array(["warm", "cold"]),
     ],
 )

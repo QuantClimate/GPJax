@@ -19,6 +19,22 @@ from jax import config
 config.update("jax_enable_x64", True)
 
 
+import jax
+import jax.numpy as jnp
+import jax.random as jr
+from jaxtyping import (
+    Array,
+    Float,
+    Num,
+)
+import optax as ox
+from paramax import (
+    AbstractUnwrappable,
+    NonTrainable,
+    unwrap,
+)
+import pytest
+
 from gpjax.dataset import Dataset
 from gpjax.fit import fit
 from gpjax.gps import Prior
@@ -35,21 +51,6 @@ from gpjax.parameters import (
     Real,
     val,
 )
-import jax
-import jax.numpy as jnp
-import jax.random as jr
-from jaxtyping import (
-    Array,
-    Float,
-    Num,
-)
-import optax as ox
-from paramax import (
-    AbstractUnwrappable,
-    NonTrainable,
-    unwrap,
-)
-import pytest
 
 
 def test_abstract() -> None:

@@ -55,8 +55,8 @@ class BasisFunctionComputation(AbstractKernelComputation):
         Returns:
             A matrix of shape $N \times L$ representing the random fourier features where $L = 2M$.
         """
-        # `frequencies` are the spectral frequencies ω, drawn from a measure
-        # that already carries the lengthscale as its inverse scale.
+        # `frequencies` are draws at lengthscale 1.
+        x = x / val(kernel.base_kernel.lengthscale)
         z = jnp.matmul(x, kernel.frequencies.T)
         z = jnp.concatenate([jnp.cos(z), jnp.sin(z)], axis=-1)
         return z

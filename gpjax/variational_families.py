@@ -133,20 +133,24 @@ class AbstractVariationalFamily(_SummaryMixin, eqx.Module, tp.Generic[L]):
         """
         return self.predict(*args, **kwargs)
 
-    @abc.abstractmethod
-    def predict(self, *args: tp.Any, **kwargs: tp.Any) -> GaussianDistribution:
-        r"""Predict the GP's output given the input.
+    def predict(
+        self,
+        test_inputs: Int[Array, "N D"] | Float[Array, "N D"],
+        train_data: Dataset | None = None,
+    ) -> GaussianDistribution:
+        r"""Compute the predictive distribution of the GP at the test inputs.
+
+        Sugar for ``self.condition(train_data)(test_inputs)``.
 
         Args:
-            *args (Any): Arguments of the variational family's ``predict``
-                method.
-            **kwargs (Any): Keyword arguments of the variational family's
-                ``predict`` method.
+            test_inputs (Float[Array, "N D"]): The test inputs at which we wish to
+                make a prediction.
+            train_data (Dataset | None): Passed to :meth:`condition`.
 
         Returns:
-            GaussianDistribution: The output of the variational family's ``predict`` method.
+            GaussianDistribution: The predictive distribution at the test inputs.
         """
-        raise NotImplementedError
+        return self.condition(train_data)(test_inputs)
 
     @abc.abstractmethod
     def prior_kl(self, *args: tp.Any, **kwargs: tp.Any) -> ScalarFloat:
@@ -254,47 +258,60 @@ class VariationalGaussian(AbstractVariationalGaussian[L]):
         self,
         model: JointModel,
         inducing_inputs: Int[Array, "N D"] | Float[Array, "N D"],
-        variational_mean: Float[Array, "N L"] | None = None,
-        variational_root_covariance: Float[Array, "... N N"] | None = None,
+        variational_mean: Float[Array, "N L"] | Real | None = None,
+        variational_root_covariance: (
+            Float[Array, "... N N"] | LowerTriangular | None
+        ) = None,
     ):
         super().__init__(model, inducing_inputs)
 
         num_latent_functions = model.likelihood.num_latent_functions
+        num_inducing = self.num_inducing
         if variational_mean is None:
-            variational_mean = jnp.zeros((self.num_inducing, num_latent_functions))
-
-        if variational_root_covariance is None:
-            variational_root_covariance = jnp.eye(self.num_inducing)
-            if num_latent_functions > 1:
-                variational_root_covariance = jnp.broadcast_to(
-                    variational_root_covariance,
-                    (num_latent_functions, self.num_inducing, self.num_inducing),
-                )
+            variational_mean = jnp.zeros((num_inducing, num_latent_functions))
 
         # One mean column and one (M, M) root for each latent function; the
         # root has no leading axis when there is one latent function.
-        num_inducing = self.num_inducing
         expected_mean_shape = (num_inducing, num_latent_functions)
         expected_root_shape = (num_inducing, num_inducing)
         if num_latent_functions > 1:
             expected_root_shape = (num_latent_functions, *expected_root_shape)
+
         mean_shape = jnp.shape(val(variational_mean))
-        root_shape = jnp.shape(val(variational_root_covariance))
         if mean_shape != expected_mean_shape:
             raise ValueError(
                 f"variational_mean has shape {mean_shape}, but the "
                 f"{num_inducing} inducing inputs and {num_latent_functions} "
                 f"latent functions need shape {expected_mean_shape}."
             )
-        if root_shape != expected_root_shape:
-            raise ValueError(
-                f"variational_root_covariance has shape {root_shape}, but the "
-                f"{num_inducing} inducing inputs and {num_latent_functions} "
-                f"latent functions need shape {expected_root_shape}."
-            )
 
-        self.variational_mean = Real(variational_mean)
-        self.variational_root_covariance = LowerTriangular(variational_root_covariance)
+        self.variational_mean = (
+            variational_mean
+            if isinstance(variational_mean, Real)
+            else Real(variational_mean)
+        )
+
+        if variational_root_covariance is None:
+            batch_shape = (num_latent_functions,) if num_latent_functions > 1 else ()
+            self.variational_root_covariance = LowerTriangular.identity(
+                num_inducing, batch_shape=batch_shape
+            )
+        else:
+            if isinstance(variational_root_covariance, LowerTriangular):
+                root_shape = variational_root_covariance._matrix_shape()
+            else:
+                root_shape = jnp.shape(variational_root_covariance)
+            if root_shape != expected_root_shape:
+                raise ValueError(
+                    f"variational_root_covariance has shape {root_shape}, but the "
+                    f"{num_inducing} inducing inputs and {num_latent_functions} "
+                    f"latent functions need shape {expected_root_shape}."
+                )
+            self.variational_root_covariance = (
+                variational_root_covariance
+                if isinstance(variational_root_covariance, LowerTriangular)
+                else LowerTriangular(variational_root_covariance)
+            )
 
     def prior_kl(self) -> ScalarFloat:
         r"""Compute the prior KL divergence.
@@ -396,34 +413,6 @@ class VariationalGaussian(AbstractVariationalGaussian[L]):
             whitened=False,
         )
 
-    def predict(
-        self,
-        test_inputs: Int[Array, "N D"] | Float[Array, "N D"],
-        train_data: Dataset | None = None,
-    ) -> GaussianDistribution:
-        r"""Compute the predictive distribution of the GP at the test inputs t.
-
-        This is the integral $q(f(t)) = \int p(f(t)\mid u) q(u) \mathrm{d}u$, which
-        can be computed in closed form as:
-
-        .. math::
-
-            \mathcal{N}\left(f(t); \mu t + \mathbf{K}_{tz} \mathbf{K}_{zz}^{-1} (\mu - \mu z),  \mathbf{K}_{tt} - \mathbf{K}_{tz} \mathbf{K}_{zz}^{-1} \mathbf{K}_{zt} + \mathbf{K}_{tz} \mathbf{K}_{zz}^{-1} S \mathbf{K}_{zz}^{-1} \mathbf{K}_{zt}\right).
-
-        Sugar for ``self.condition(train_data)(test_inputs)``.
-
-        Args:
-            test_inputs (Float[Array, "N D"]): The test inputs at which we wish to
-                make a prediction.
-            train_data (Dataset | None): Accepted for interface uniformity and
-                ignored, exactly as by :meth:`condition`.
-
-        Returns:
-            GaussianDistribution: The predictive distribution of the low-rank GP at
-                the test inputs.
-        """
-        return self.condition(train_data)(test_inputs)
-
 
 class GraphVariationalGaussian(VariationalGaussian[L]):
     r"""A variational Gaussian defined over graph-structured inducing inputs.
@@ -441,8 +430,10 @@ class GraphVariationalGaussian(VariationalGaussian[L]):
         self,
         model: JointModel,
         inducing_inputs: Int[Array, "N D"],
-        variational_mean: Float[Array, "N 1"] | None = None,
-        variational_root_covariance: Float[Array, "N N"] | None = None,
+        variational_mean: Float[Array, "N 1"] | Real | None = None,
+        variational_root_covariance: (
+            Float[Array, "N N"] | LowerTriangular | None
+        ) = None,
     ):
         super().__init__(
             model,
@@ -878,34 +869,6 @@ class DualVariationalGaussian(AbstractVariationalGaussian[L]):
             whitened=False,
         )
 
-    def predict(
-        self,
-        test_inputs: Int[Array, "N D"] | Float[Array, "N D"],
-        train_data: Dataset | None = None,
-    ) -> GaussianDistribution:
-        r"""Compute the predictive distribution of the GP at the test inputs t.
-
-        .. math::
-
-            \mathcal{N}\left(f(t);\ \mu_t
-            + \mathbf{K}_{tz}\mathbf{R}^{-1}\mathbf{K}_{zz}\lambda_1,\
-            \mathbf{K}_{tt} - \mathbf{K}_{tz}\mathbf{K}_{zz}^{-1}\mathbf{K}_{zt}
-            + \mathbf{K}_{tz}\mathbf{R}^{-1}\mathbf{K}_{zt}\right).
-
-        Sugar for ``self.condition(train_data)(test_inputs)``.
-
-        Args:
-            test_inputs (Float[Array, "N D"]): The test inputs at which we wish to
-                make a prediction.
-            train_data (Dataset | None): Accepted for interface uniformity and
-                ignored, exactly as by :meth:`condition`.
-
-        Returns:
-            GaussianDistribution: The predictive distribution of the low-rank GP at
-                the test inputs.
-        """
-        return self.condition(train_data)(test_inputs)
-
 
 class CollapsedVariationalGaussian(AbstractVariationalGaussian[GL]):
     r"""Collapsed variational Gaussian.
@@ -996,8 +959,8 @@ class VariationalGaussianInit:
     """Initialization parameters for a variational Gaussian distribution."""
 
     inducing_inputs: Int[Array, "N D"] | Float[Array, "N D"]
-    variational_mean: Float[Array, "N 1"] | None = None
-    variational_root_covariance: Float[Array, "N N"] | None = None
+    variational_mean: Float[Array, "N 1"] | Real | None = None
+    variational_root_covariance: Float[Array, "N N"] | LowerTriangular | None = None
 
 
 class HeteroscedasticPrediction(tp.NamedTuple):
@@ -1010,8 +973,17 @@ class HeteroscedasticPrediction(tp.NamedTuple):
 
 
 class HeteroscedasticVariationalFamily(AbstractVariationalFamily[HL]):
-    r"""Variational family for two independent latent processes f and g."""
+    r"""Variational family for two independent latent processes f and g.
 
+    Each trainable value has one pytree path. :attr:`signal_variational` holds
+    the signal prior and the likelihood, :attr:`noise_variational` holds the
+    noise prior, and :attr:`model` makes the heteroscedastic model from them.
+    """
+
+    # shortcut: this ClassVar annotation removes the dataclass field `model` that
+    # the base class declares, so that the property below is not a field. Make the
+    # base's `model` an `eqx.AbstractVar` at the next major release.
+    model: tp.ClassVar[property]
     signal_variational: tp.Any
     noise_variational: tp.Any
 
@@ -1020,23 +992,28 @@ class HeteroscedasticVariationalFamily(AbstractVariationalFamily[HL]):
         model: HP,
         inducing_inputs: Int[Array, "N D"] | Float[Array, "N D"] = None,
         inducing_inputs_g: Int[Array, "M D"] | Float[Array, "M D"] | None = None,
-        variational_mean_f: Float[Array, "N 1"] | None = None,
-        variational_root_covariance_f: Float[Array, "N N"] | None = None,
-        variational_mean_g: Float[Array, "M 1"] | None = None,
-        variational_root_covariance_g: Float[Array, "M M"] | None = None,
+        variational_mean_f: Float[Array, "N 1"] | Real | None = None,
+        variational_root_covariance_f: (
+            Float[Array, "N N"] | LowerTriangular | None
+        ) = None,
+        variational_mean_g: Float[Array, "M 1"] | Real | None = None,
+        variational_root_covariance_g: (
+            Float[Array, "M M"] | LowerTriangular | None
+        ) = None,
         signal_init: VariationalGaussianInit | None = None,
         noise_init: VariationalGaussianInit | None = None,
     ):
+        signal_model = JointModel(prior=model.prior, likelihood=model.likelihood)
         if signal_init is not None:
             self.signal_variational = VariationalGaussian(
-                model=model,
+                model=signal_model,
                 inducing_inputs=signal_init.inducing_inputs,
                 variational_mean=signal_init.variational_mean,
                 variational_root_covariance=signal_init.variational_root_covariance,
             )
         elif inducing_inputs is not None:
             self.signal_variational = VariationalGaussian(
-                model=model,
+                model=signal_model,
                 inducing_inputs=inducing_inputs,
                 variational_mean=variational_mean_f,
                 variational_root_covariance=variational_root_covariance_f,
@@ -1045,7 +1022,7 @@ class HeteroscedasticVariationalFamily(AbstractVariationalFamily[HL]):
             raise ValueError("Either signal_init or inducing_inputs must be provided.")
 
         if noise_init is not None:
-            self.noise_variational = VariationalGaussian(
+            noise_variational = VariationalGaussian(
                 model=model.noise_model,
                 inducing_inputs=noise_init.inducing_inputs,
                 variational_mean=noise_init.variational_mean,
@@ -1063,13 +1040,30 @@ class HeteroscedasticVariationalFamily(AbstractVariationalFamily[HL]):
                     "Could not determine inducing inputs for noise process."
                 )
 
-            self.noise_variational = VariationalGaussian(
+            noise_variational = VariationalGaussian(
                 model=model.noise_model,
                 inducing_inputs=noise_inducing,
                 variational_mean=variational_mean_g,
                 variational_root_covariance=variational_root_covariance_g,
             )
-        super().__init__(model)
+        # The likelihood has its one home in the signal family.
+        self.noise_variational = eqx.tree_at(
+            lambda q: q.model.likelihood, noise_variational, None
+        )
+
+    @property
+    def model(self) -> HeteroscedasticModel:
+        r"""The heteroscedastic model, made from the two component families.
+
+        The family stores no copy of the model, so after a fit this model
+        holds the trained priors and likelihood.
+        """
+        signal_model = self.signal_variational.model
+        return HeteroscedasticModel(
+            prior=signal_model.prior,
+            likelihood=signal_model.likelihood,
+            noise_prior=self.noise_variational.model.prior,
+        )
 
     def prior_kl(self) -> ScalarFloat:
         return self.signal_variational.prior_kl() + self.noise_variational.prior_kl()
@@ -1103,23 +1097,17 @@ class HeteroscedasticVariationalFamily(AbstractVariationalFamily[HL]):
     def predict(
         self, test_inputs: Int[Array, "N D"] | Float[Array, "N D"]
     ) -> HeteroscedasticPrediction:
-        dist_f = self.signal_variational.predict(test_inputs)
-        dist_g = self.noise_variational.predict(test_inputs)
-
-        mean_f = dist_f.mean[:, None] if dist_f.mean.ndim == 1 else dist_f.mean
-        var_f = (
-            dist_f.variance[:, None] if dist_f.variance.ndim == 1 else dist_f.variance
+        dist_f = self.signal_variational.condition(None)(
+            test_inputs, covariance="diagonal"
         )
-        mean_g = dist_g.mean[:, None] if dist_g.mean.ndim == 1 else dist_g.mean
-        var_g = (
-            dist_g.variance[:, None] if dist_g.variance.ndim == 1 else dist_g.variance
+        dist_g = self.noise_variational.condition(None)(
+            test_inputs, covariance="diagonal"
         )
-
         return HeteroscedasticPrediction(
-            mean_f=mean_f,
-            variance_f=var_f,
-            mean_g=mean_g,
-            variance_g=var_g,
+            mean_f=dist_f.mean[:, None],
+            variance_f=dist_f.variance[:, None],
+            mean_g=dist_g.mean[:, None],
+            variance_g=dist_g.variance[:, None],
         )
 
     def predict_latents(

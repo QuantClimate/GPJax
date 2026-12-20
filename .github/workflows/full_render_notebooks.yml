@@ -8,8 +8,6 @@ on:
   schedule:
     - cron: '0 2 * * 0'  # Sunday 02:00 UTC
   workflow_dispatch:
-  release:
-    types: [published]
 
 # Only the failure-reporting job files an issue. The render job itself, which
 # executes every example notebook, runs with a read-only token.
@@ -20,7 +18,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read # checkout
-    timeout-minutes: 90
+    # The same limit as the deploy job of build_docs.yml, which does the same
+    # work when it has no cache.
+    timeout-minutes: 120
     steps:
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,18 +32,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      # The three cache steps below carry `zizmor: ignore[cache-poisoning]`.
-      # zizmor flags them because `release: published` makes this a publishing
-      # workflow, and a cache written under a publishing event can be restored
-      # by later runs. That is exactly what the guards prevent: caching is
-      # switched off whenever the run was triggered by a release, so only the
-      # scheduled and manual runs read or write the cache. zizmor evaluates the
-      # workflow statically and cannot see through the expression.
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v7 # zizmor: ignore[cache-poisoning]
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "latest"
-          enable-cache: ${{ github.event_name != 'release' }}
+          enable-cache: true
 
       - name: Install docs dependencies
         run: uv sync --frozen --extra docs
@@ -51,22 +44,24 @@ jobs:
       - name: Register Jupyter kernel
         run: uv run python -m ipykernel install --user --name python3 --display-name "Python 3"
 
-      - name: Restore notebook execution cache
-        # Same accumulate-always cache as build_docs.yml: the Sunday full render
-        # warms `.jupyter_cache`, so the next production deploy reuses real
-        # figures instead of re-executing every notebook (or erroring out).
-        if: github.event_name != 'release' # see the enable-cache note above
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning]
+      - name: Full render (all example notebooks, warnings as errors)
+        run: uv run --extra docs sphinx-build -W --keep-going -b html docs docs/_build/html
+
+      - name: Save notebook execution cache
+        # Save only, never restore: jupyter-cache keys each notebook on its
+        # source, so a restored cache would hide changes to gpjax/. This run
+        # executes every notebook, and build_docs.yml restores the newest cache,
+        # so a deploy shows outputs that are at most 7 days old. Save also after
+        # a failed render, so that a deploy executes a failed notebook again.
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
+          # The same paths as build_docs.yml: actions/cache restores an entry
+          # only if the paths are the same.
           path: |
             docs/_build/.jupyter_cache
             docs/_build/.jupyter_cache_ci
           key: jupyter-cache-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            jupyter-cache-
-
-      - name: Full render (all example notebooks, warnings as errors)
-        run: uv run --extra docs sphinx-build -W --keep-going -b html docs docs/_build/html
 
       - name: Resolve the Playwright version
         id: playwright
@@ -74,8 +69,7 @@ jobs:
           echo "version=$(uv run --extra docs python -c 'from importlib.metadata import version; print(version("playwright"))')" >> "$GITHUB_OUTPUT"
 
       - name: Restore the Playwright browser cache
-        if: github.event_name != 'release' # see the enable-cache note above
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 # zizmor: ignore[cache-poisoning]
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}

@@ -15,6 +15,7 @@
 
 import typing as tp
 
+import equinox as eqx
 import jax.numpy as jnp
 from jaxtyping import (
     Float,
@@ -64,7 +65,7 @@ class GraphKernel(StationaryKernel):
     """
 
     smoothness: tp.Any
-    num_vertex: ScalarInt | None
+    num_vertex: int = eqx.field(static=True)
     laplacian: Float[Array, "N N"]
     eigenvalues: Float[Array, "N 1"]
     eigenvectors: Float[Array, "N N"]

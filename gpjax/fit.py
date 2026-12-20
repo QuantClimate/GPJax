@@ -140,7 +140,7 @@ def fit(
 
     model = _prepare_model(model, train_data)
 
-    params, static = eqx.partition(model, eqx.is_array)
+    params, static = eqx.partition(model, eqx.is_inexact_array)
 
     def loss(params: eqx.Module, batch: Dataset) -> ScalarFloat:
         return objective(eqx.combine(params, static), batch)
@@ -166,9 +166,7 @@ def fit(
         params, opt_state, last_finite_params, last_finite_index = carry
         key, index = key_and_index
 
-        loss_val, grads = eqx.filter_value_and_grad(loss)(
-            params, mini_batch_or_all_data(key)
-        )
+        loss_val, grads = jax.value_and_grad(loss)(params, mini_batch_or_all_data(key))
         finite = jnp.isfinite(loss_val)
         last_finite_params = _select(finite, params, last_finite_params)
         last_finite_index = jnp.where(finite, index, last_finite_index)
@@ -282,7 +280,7 @@ def fit_scipy(
     model = _prepare_model(model, train_data)
 
     # Split model into trainable arrays and static parts
-    params, static = eqx.partition(model, eqx.is_array)
+    params, static = eqx.partition(model, eqx.is_inexact_array)
 
     # Loss definition
     def loss(params) -> ScalarFloat:
@@ -425,7 +423,7 @@ def fit_lbfgs(
     model = _prepare_model(model, train_data)
 
     # Split model into trainable arrays and static parts
-    params, static = eqx.partition(model, eqx.is_array)
+    params, static = eqx.partition(model, eqx.is_inexact_array)
 
     # Loss definition
     def loss(params) -> ScalarFloat:
@@ -677,9 +675,10 @@ def fit_natgrads(
     # Split once, before the scan: the exponential-family coordinates are driven by
     # the natural-gradient rule and everything else by `optim`.
     variational, hyper = partition_variational(model)
+    hyper_params, hyper_static = eqx.partition(hyper, eqx.is_inexact_array)
 
     # Initialise optimiser state on the hyperparameter partition only.
-    opt_state = optim.init(eqx.filter(hyper, eqx.is_array))
+    opt_state = optim.init(hyper_params)
 
     # Mini-batch random keys to scan over.
     iter_keys = jr.split(key, num_iters)
@@ -688,13 +687,13 @@ def fit_natgrads(
     # Python-level check on a static object, so only the resolved value is traced.
     schedule = natgrad_lr if callable(natgrad_lr) else (lambda _: natgrad_lr)
 
-    def hyper_loss(hyper, variational, batch):
-        model = eqx.combine(variational, hyper)
+    def hyper_loss(hyper_params, variational, batch):
+        model = eqx.combine(variational, hyper_params, hyper_static)
         return objective(model, batch)
 
     # Optimisation step.
     def step(carry, iteration_and_key):
-        variational, hyper, opt_state = carry
+        variational, hyper_params, opt_state = carry
         iteration, iter_key = iteration_and_key
 
         if batch_size != -1:
@@ -705,7 +704,7 @@ def fit_natgrads(
         # (a) natural-gradient step on the exponential-family coordinates.
         variational, loss_val = natural_gradient_step(
             variational,
-            hyper,
+            eqx.combine(hyper_params, hyper_static),
             batch,
             objective,
             # Coerced to the default float type so that an integer step size, or a
@@ -718,13 +717,11 @@ def fit_natgrads(
         )
 
         # (b) Optax step on hyperparameters and inducing inputs, at the updated q.
-        _, grads = eqx.filter_value_and_grad(hyper_loss)(hyper, variational, batch)
-        updates, opt_state = optim.update(
-            grads, opt_state, eqx.filter(hyper, eqx.is_array)
-        )
-        hyper = eqx.apply_updates(hyper, updates)
+        grads = jax.grad(hyper_loss)(hyper_params, variational, batch)
+        updates, opt_state = optim.update(grads, opt_state, hyper_params)
+        hyper_params = eqx.apply_updates(hyper_params, updates)
 
-        carry = variational, hyper, opt_state
+        carry = variational, hyper_params, opt_state
         return carry, loss_val
 
     # Optimisation scan. `jax.lax.scan` has no `log_rate`, so it is bound only on the
@@ -732,14 +729,14 @@ def fit_natgrads(
     scan = functools.partial(vscan, log_rate=log_rate) if verbose else jax.lax.scan
 
     # Optimisation loop.
-    (variational, hyper, _), history = scan(
+    (variational, hyper_params, _), history = scan(
         step,
-        (variational, hyper, opt_state),
+        (variational, hyper_params, opt_state),
         (jnp.arange(num_iters), iter_keys),
         unroll=unroll,
     )
 
-    return eqx.combine(variational, hyper), history
+    return eqx.combine(variational, hyper_params, hyper_static), history
 
 
 def get_batch(train_data: Dataset, batch_size: int, key: KeyArray) -> Dataset:

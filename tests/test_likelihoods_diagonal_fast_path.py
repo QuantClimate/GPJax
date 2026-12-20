@@ -1,5 +1,10 @@
 """Tests for the _diagonal_scale helper in gpjax.likelihoods."""
 
+import jax.numpy as jnp
+import jax.random as jr
+import lineax as lx
+import pytest
+
 import gpjax as gpx
 from gpjax.distributions import GaussianDistribution
 from gpjax.likelihoods import (
@@ -8,10 +13,6 @@ from gpjax.likelihoods import (
     MultiOutputGaussian,
     _diagonal_scale,
 )
-import jax.numpy as jnp
-import jax.random as jr
-import lineax as lx
-import pytest
 
 
 def test_diagonal_scale_plain_diagonal_returns_inner():
@@ -127,8 +128,16 @@ def test_heteroscedastic_predict_returns_gaussian_distribution():
     signal_dist = GaussianDistribution(
         loc=jnp.zeros(2), scale=lx.MatrixLinearOperator(jnp.eye(2))
     )
+    noise_mean = jnp.array([-1.0, 0.5])
+    noise_cov = jnp.array([[0.2, 0.1], [0.1, 0.4]])
     noise_dist = GaussianDistribution(
-        loc=jnp.zeros(2), scale=lx.MatrixLinearOperator(jnp.eye(2))
+        loc=noise_mean, scale=lx.MatrixLinearOperator(noise_cov)
     )
     predictive = likelihood.predict(signal_dist, noise_dist=noise_dist)
     assert isinstance(predictive, GaussianDistribution)
+
+    # Only the marginal noise variances set the noise that predict adds.
+    noise = likelihood.noise_statistics(
+        noise_mean[:, None], jnp.diag(noise_cov)[:, None]
+    ).variance.squeeze()
+    assert jnp.allclose(predictive.covariance_matrix, jnp.eye(2) + jnp.diag(noise))

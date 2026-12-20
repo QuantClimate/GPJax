@@ -1,11 +1,5 @@
 """Tests for state-space prediction (smoothed and filtered)."""
 
-import gpjax as gpx
-from gpjax.distributions import GaussianDistribution
-from gpjax.state_space.gps import StateSpacePrior
-from gpjax.state_space.inference import rts_smoother
-from gpjax.state_space.kernels import TruncatedPeriodic
-from gpjax.state_space.prediction import _merge_grids
 import jax
 import jax.numpy as jnp
 import jax.random as jr
@@ -13,6 +7,12 @@ import lineax as lx
 import numpy as np
 import pytest
 
+import gpjax as gpx
+from gpjax.distributions import GaussianDistribution
+from gpjax.state_space.gps import StateSpacePrior
+from gpjax.state_space.inference import rts_smoother
+from gpjax.state_space.kernels import TruncatedPeriodic
+from gpjax.state_space.prediction import _merge_grids
 from tests.test_state_space.test_filter import _build_matern12_dataset
 
 

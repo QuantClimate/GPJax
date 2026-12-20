@@ -15,6 +15,12 @@
 
 
 import equinox as eqx
+import jax
+from jax import config
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
 from gpjax.integrators import (
     AnalyticalGaussianIntegrator,
     GHQuadratureIntegrator,
@@ -26,11 +32,6 @@ from gpjax.likelihoods import (
     Gaussian,
     HeteroscedasticGEV,
 )
-import jax
-from jax import config
-import jax.numpy as jnp
-import numpy as np
-import pytest
 
 # Enable Float64 for more stable matrix inversions.
 config.update("jax_enable_x64", True)
@@ -244,3 +245,19 @@ def test_quadrature_with_more_than_one_latent_function_raises():
         likelihood.expected_log_likelihood(
             jnp.zeros((2, 1)), jnp.zeros((2, 3)), jnp.ones((2, 3))
         )
+
+
+@pytest.mark.parametrize("jit", [True, False])
+def test_analytical_gaussian_with_one_noise_value_for_each_row_raises(jit: bool):
+    likelihood = Gaussian(obs_stddev=jnp.array([0.5, 1.0, 2.0, 0.1]))
+    y = jnp.array([[0.3], [-1.0], [2.0], [0.5]])
+    mean = jnp.array([[0.1], [0.2], [1.5], [0.0]])
+    variance = jnp.array([[0.2], [0.1], [0.3], [0.4]])
+
+    def ell(lik, y, mean, variance):
+        return lik.expected_log_likelihood(y=y, mean=mean, variance=variance)
+
+    if jit:
+        ell = jax.jit(ell)
+    with pytest.raises(ValueError, match="one noise value for each data row"):
+        ell(likelihood, y, mean, variance)

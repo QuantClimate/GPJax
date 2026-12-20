@@ -8,15 +8,86 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `fit` and `fit_natgrads` now preserve plain Python floats and other non-array
+  leaves in custom modules during optimisation
+  ([#855](https://github.com/QuantClimate/GPJax/pull/855)).
+
+## [1.4.0] — 2026-12-19
+
+### Added
+
+- **`LowerTriangular.from_packed` and `LowerTriangular.identity`**
+  ([#839](https://github.com/QuantClimate/GPJax/issues/839)). Construct a
+  `LowerTriangular` directly from its packed unconstrained vector or as an
+  identity factor without allocating and inverting a dense $m \times m$
+  matrix. `VariationalGaussian` and its subclasses now use
+  `LowerTriangular.identity` for their default root covariance and accept an
+  existing `LowerTriangular` without materialising the dense matrix.
+
+### Fixed
+
+- **`GaussianDistribution.kl_divergence` works with `BlockDiag` and `Kronecker`
+  covariances** ([#709](https://github.com/QuantClimate/GPJax/issues/709)).
+  Before, the Cholesky triangular solve raised `NotImplementedError` because
+  `lx.has_unit_diagonal` was not registered for these operators.
+
+## [1.3.0] — 2026-12-06
+
+### Added
+
+- **Multi-class classification.** `likelihoods.Categorical(num_classes=C)` gives
+  p(y = c | f) = softmax(f)_c, with one latent GP for each class; all classes
+  share one kernel and one mean function. Labels are float class indices of
+  shape `(N, 1)`. `WhitenedVariationalGaussian` holds one variational mean and
+  root for each class, and `NonConjugateModel` holds an `(N, C)` latent. The
+  latent predictive is flattened in blocked order (index c·N + n), and
+  `Categorical.predict` gives class probabilities from the moment-scaled
+  softmax. The new `integrators.MonteCarloIntegrator` computes the expected
+  log likelihood; it needs a random key, which you give as
+  `elbo(q, data, key=key)` (see ADR-0002). `lx.diagonal` now works on
+  `BlockDiag`.
+
 ### Changed
 
 - **GPJax builds with `uv_build`.** `pyproject.toml` holds the version, and
   `gpjax.__version__` reads it from the metadata of the installed package.
   Thus `import gpjax` needs an installed GPJax; a source folder on `sys.path`
   alone is not sufficient.
+- **A release tag must equal the package version.** The release workflows of
+  GPJax and skgp fail when the tag is not the version in `pyproject.toml` (or
+  `skgp/pyproject.toml`), or when the tagged commit is not on `main`. You
+  can no longer start a release by hand.
+- **The docs check on a pull request executes the example notebooks again when
+  `gpjax/` or `uv.lock` changes.** The weekly full render executes every
+  notebook, so the published outputs are at most 7 days old.
+- **Code of Conduct reports go to <https://quantclimate.com/contact>.** The old
+  contact page, on `jaxgaussianprocesses.com`, no longer works.
+
+### Removed
+
+- The dev dependencies `interrogate`, `codespell`, `absolufy-imports` and
+  `pytest-beartype`, which no task or workflow used.
+- `static/CONTRIBUTING.md`. The contributing guide is `docs/contributing.md`.
+- `legacy-docs-redirect/`, the redirect from `docs.jaxgaussianprocesses.com`
+  to the new docs site. That host no longer serves the redirect.
 
 ### Fixed
 
+- **The OILMM predictive is in blocked order.** `OILMMPosterior` returns its
+  mean, dense covariance and marginal variances with index p·N + n. Thus the
+  test inputs of output 0 come first. `ICMKernel`, `LCMKernel` and
+  `Categorical` use the same order. Before, the index was n·P + p, although
+  the docstring said "output-major". The shape does not change: replace
+  `pred.mean.reshape(N, P)` with `pred.mean.reshape(P, N).T` (see
+  `docs/migration.md`).
+- **`Dataset` warns when JAX uses its arrays in 32-bit.** With
+  `jax_enable_x64` off, which is the JAX default, JAX uses a float64 NumPy
+  array as float32. Before, `Dataset` gave no precision warning for such an
+  array, because it read the dtype of the input. The warning now also gives
+  the dtype that JAX uses. A float64 JAX array that you put into a `Dataset`
+  while `jax_enable_x64` is off gives the warning too.
 - **`fit_scipy` runs L-BFGS-B, as its docstring says**
   ([#837](https://github.com/QuantClimate/GPJax/issues/837)). Before,
   `fit_scipy` gave SciPy no method, so SciPy used BFGS. BFGS can diverge on a
@@ -41,32 +112,82 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     gives no warning.
   - The history of `fit_scipy` stops at the returned iterate.
   - The final loss of `fit_lbfgs` is the objective of the returned iterate.
-
-## [1.3.0] — 2026-11-25
-
-### Added
-
-- **Multi-class classification.** `likelihoods.Categorical(num_classes=C)` gives
-  p(y = c | f) = softmax(f)_c, with one latent GP for each class; all classes
-  share one kernel and one mean function. Labels are float class indices of
-  shape `(N, 1)`. `WhitenedVariationalGaussian` holds one variational mean and
-  root for each class, and `NonConjugateModel` holds an `(N, C)` latent. The
-  latent predictive is flattened in blocked order (index c·N + n), and
-  `Categorical.predict` gives class probabilities from the moment-scaled
-  softmax. The new `integrators.MonteCarloIntegrator` computes the expected
-  log likelihood; it needs a random key, which you give as
-  `elbo(q, data, key=key)` (see ADR-0002). `lx.diagonal` now works on
-  `BlockDiag`.
-
-### Fixed
-
-- **The OILMM predictive is in blocked order.** `OILMMPosterior` returns its
-  mean, dense covariance and marginal variances with index p·N + n. Thus the
-  test inputs of output 0 come first. `ICMKernel`, `LCMKernel` and
-  `Categorical` use the same order. Before, the index was n·P + p, although
-  the docstring said "output-major". The shape does not change: replace
-  `pred.mean.reshape(N, P)` with `pred.mean.reshape(P, N).T` (see
-  `docs/migration.md`).
+- **`GaussianDistribution` keeps its mean and covariance through `jax.jit` and
+  `jax.vmap`.** Before, a jitted function that returned a prediction gave an
+  object with no `loc` and no `scale`.
+- **One noise value for each data row, `Gaussian(obs_stddev=<vector>)`, is
+  correct outside the exact fit.** `ExactPosterior.sample_approx` draws the
+  noise from `likelihood.noise_vector`, so the samples have the correct shape
+  and spread. `AnalyticalGaussianIntegrator` raises `ValueError` for such a
+  vector; before, it returned wrong expected log-likelihoods.
+- **`CollapsedVariationalGaussian` refuses more than one target column or
+  noise value.** `condition`, `predict` and `collapsed_elbo` raise
+  `ValueError`; before, they returned a wrong result.
+- **A `noise_transform` callable that is not `jnp.exp`, `np.exp` or
+  `jax.nn.softplus` raises `TypeError`** in `HeteroscedasticGaussian` and
+  `HeteroscedasticGEV`.
+  Before, it was replaced by `SoftplusTransform` with no warning, and a
+  function with the name `exp` was replaced by `LogNormalTransform`. For a
+  custom transform, subclass `AbstractNoiseTransform`.
+- **`PositiveReal` and `NonNegativeReal` raise `ValueError` for a value that is
+  not above 0.** Softplus stores 0 as -inf, where the gradient is 0, so such a
+  parameter never trained, and a negative value gave NaN. To hold a fixed
+  zero, use `paramax.non_trainable(jnp.asarray(0.0))`; `Gaussian`,
+  `MultiOutputGaussian`, `StudentT` and the `order_variances` of
+  `OrthogonalAdditiveKernel` now keep any parameter wrapper that you give
+  them.
+  `NonNegativeReal` is now a subclass of `PositiveReal`.
+- **OILMM trains from both of its starts.** The latent noise variance starts
+  at 1e-2, not 0; before, `fit` left it at 0 and `fit_scipy` stopped at
+  iteration 0. `OrthogonalMixingMatrix.U` is the Q factor of a QR
+  decomposition, not the polar factor of an SVD, because the SVD gradient was
+  NaN or wrong at the start that `create_oilmm_from_data` gives. For the same
+  `U_latent`, `U` can be a different orthonormal matrix than before. This
+  applies to a random start and to the start that `create_oilmm_from_data`
+  gives.
+- **`gpx.fit` works on `RationalQuadratic`, `Polynomial`, `GraphKernel`, `RFF`
+  and `GraphVariationalGaussian`.** `RationalQuadratic.alpha` is a
+  `PositiveReal` and `Polynomial.shift` a `NonNegativeReal`, so each optimiser
+  trains them; before, they stayed at their start values. The optimisers
+  train only floating-point arrays. For a shift of 0, pass
+  `paramax.non_trainable(jnp.array(0.0))`.
+- **`RFF` follows a change of the lengthscale of its base kernel.** Before, the
+  Gram matrix stayed at the start lengthscale. `RFF.frequencies` and the
+  `frequencies` argument now hold the spectral draws at lengthscale 1. If you
+  pass frequencies that you sampled at lengthscale ℓ, multiply them by ℓ.
+- **Multi-output predictions.** `MultiOutputGaussian.predict` adds the noise
+  variance of each output; before, it raised an error. `Prior.predict` with a
+  multi-output kernel returns one mean value for each output and input.
+- **`Dataset` does not run its checks when JAX rebuilds it.** A `jax.vmap` or
+  `jax.lax.scan` can now return a `Dataset`, for example through
+  `model.condition`. `repr` of a `Dataset` with no inputs no longer raises.
+- **`from_xarray` raises `TypeError` for a `timedelta64` input or target.**
+  Before, it read such a column as float nanoseconds and kept a missing value
+  as -9.2e18. Convert the column to numbers in the unit that you want.
+- **Dense state-space prediction uses O(M² d) memory, not O(M² d²).** For 300
+  test points and a state of dimension 39, peak memory falls from 4.8 GB to
+  0.7 GB. `Bernoulli.predict` and `HeteroscedasticGaussian.predict` read the
+  marginal variances without an N × N matrix.
+- **After a fit, `HeteroscedasticVariationalFamily.model` holds the trained
+  priors and likelihood.** Before, it kept the start values. The family now
+  stores each trainable value one time: `signal_variational` holds the signal
+  prior and the likelihood, and `noise_variational` holds the noise prior.
+  Thus `signal_variational.model` is a `JointModel`, and
+  `noise_variational.model.likelihood` is `None`.
+  `HeteroscedasticVariationalFamily.predict` and `heteroscedastic_elbo`
+  calculate only the predictive variances, not two N × N covariances.
+  With skgp 0.1.0, a fit with heteroscedastic noise raises `ValueError`. Use
+  skgp 0.1.1 or later.
+- **A copied kernel is the same pytree as its original.** A computation engine
+  compares by its type and its attributes, as an integrator does. Before, a
+  kernel from `pickle.loads` or `copy.deepcopy` had a different pytree
+  structure from its original, because the copy holds a new engine object:
+  `jax.tree.map` over the two raised, and a jit-compiled function compiled
+  again for the copy. The same applied to two kernels that were built with
+  separate engine objects, for example
+  `RBF(compute_engine=DenseKernelComputation())`. An engine of your own with
+  attributes that cannot be compared, for example arrays, still compares by
+  identity.
 
 ## [1.2.0] — 2026-11-25
 
@@ -615,6 +736,8 @@ instructions.
 - Added: `equinox>=0.11`, `paramax>=0.0.5`, `lineax`.
 - Removed: `flax`, `cola-ml`.
 
+[1.4.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.4.0
+[1.3.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.3.0
 [1.2.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.2.0
 [1.1.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.1.0
 [1.0.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.0.0

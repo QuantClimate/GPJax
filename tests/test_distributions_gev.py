@@ -21,12 +21,6 @@ convention ``xi`` (``xi > 0`` is the heavy-tailed Frechet type).
 import functools
 import itertools
 
-import gpjax.distributions as gpd
-from gpjax.distributions import (
-    GeneralisedExtremeValue,
-    gev_return_level,
-    gev_return_period,
-)
 import jax
 from jax import config
 import jax.numpy as jnp
@@ -36,6 +30,13 @@ import pytest
 from scipy import (
     integrate,
     stats,
+)
+
+import gpjax.distributions as gpd
+from gpjax.distributions import (
+    GeneralisedExtremeValue,
+    gev_return_level,
+    gev_return_period,
 )
 
 config.update("jax_enable_x64", True)

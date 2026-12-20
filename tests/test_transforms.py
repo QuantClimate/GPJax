@@ -4,16 +4,17 @@ from jax import config
 
 config.update("jax_enable_x64", True)
 
-from gpjax.kernels.additive.transforms import (
-    SinhArcsinhTransform,
-    fit_all_normalising_flows,
-    fit_normalising_flow,
-)
 import jax
 import jax.numpy as jnp
 import jax.random as jr
 from numpyro.distributions.transforms import ComposeTransform
 import pytest
+
+from gpjax.kernels.additive.transforms import (
+    SinhArcsinhTransform,
+    fit_all_normalising_flows,
+    fit_normalising_flow,
+)
 
 
 class TestSinhArcsinhTransform:

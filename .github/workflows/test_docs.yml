@@ -72,18 +72,18 @@ jobs:
           fi
 
       - name: Restore notebook execution cache
-        # Same accumulate-always cache as build_docs.yml: a unique key per run so
-        # actions/cache always re-saves, with restore-keys picking up the newest
-        # previous cache. Both directories are carried because the smoke and full
-        # renders keep separate jupyter-cache stores.
+        # A unique key per run, so actions/cache always saves again, with
+        # restore-keys picking up the newest previous cache. jupyter-cache keys
+        # each notebook on its source only, so the key also holds a hash of
+        # gpjax/ and uv.lock: a pull request that changes the library or a
+        # dependency executes every notebook again. The smoke render uses only
+        # `.jupyter_cache_ci` (docs/conf.py).
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            docs/_build/.jupyter_cache
-            docs/_build/.jupyter_cache_ci
-          key: jupyter-cache-${{ github.run_id }}-${{ github.run_attempt }}
+          path: docs/_build/.jupyter_cache_ci
+          key: jupyter-cache-${{ hashFiles('gpjax/**', 'uv.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            jupyter-cache-
+            jupyter-cache-${{ hashFiles('gpjax/**', 'uv.lock') }}-
 
       - name: Build documentation (smoke render, warnings as errors)
         run: uv run poe docs-ci

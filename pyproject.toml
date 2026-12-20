@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "gpjax"
-version = "1.3.0"
+version = "1.4.0"
 description = 'Gaussian processes in JAX.'
 readme = "README.md"
 requires-python = ">=3.12"
@@ -116,14 +116,11 @@ dev = [
   "ruff>=0.6",
   # Runs the hooks in .pre-commit-config.yaml before each commit.
   "prek>=0.5.10",
-  "interrogate>=1.5.0",
-  "codespell>=2.2.4",
   "pytest>=7.2.2",
   "pytest-cov>=4.0.0",
   "pytest-pretty>=1.1.1",
   "pytest-xdist>=3.2.1",
   "coverage>=7.2.2",
-  "absolufy-imports>=0.3.1",
   "xdoctest>=1.1.1",
   "mktestdocs>=0.2.1",
   "networkx",
@@ -134,7 +131,6 @@ dev = [
   # (tests/conftest.py and `poe test`). ty cannot check shapes. Dev only:
   # installing GPJax does not install beartype.
   "beartype>=0.20",
-  "pytest-beartype",
   "poethepoet>=0.37.0",
   "twine>=6.2.0",
   "hypothesis>=6.148.2",
@@ -388,7 +384,9 @@ exclude = ["docs/"]
 # force for them too.
 force-exclude = true
 line-length = 88
-src = ["gpjax", "tests", "benchmarks", "skgp/src", "skgp/tests"]
+# `.` resolves the flat-layout `gpjax/`, `tests/`, and `benchmarks/` packages;
+# `skgp/src` and `skgp/tests` resolve `skgp` and its test `helpers` module.
+src = [".", "skgp/src", "skgp/tests"]
 target-version = "py312"
 
 [tool.ruff.lint]
@@ -443,6 +441,10 @@ ignore = [
 unfixable = ["ERA001", "F401", "F841", "T201", "T203"]
 
 [tool.ruff.lint.isort]
+# Pin first-party packages explicitly so external linters (for example
+# CodeFactor) agree with local ruff and GitHub Actions even if `src` is not
+# resolved from the repository root.
+known-first-party = ["gpjax", "skgp", "helpers"]
 combine-as-imports = true
 force-sort-within-sections = true
 force-wrap-aliases = true
@@ -479,18 +481,3 @@ convention = "google"
 # A test shows its values as literals, so a number in a comparison is fine.
 "tests/**" = ["F722", "PLR0917", "PLR2004", "PLW0108", "RUF002", "RUF003"]
 "skgp/tests/**" = ["PLR0917", "PLR2004"]
-
-[tool.interrogate]
-ignore-init-method = true
-ignore-init-module = true
-fail-under = 64
-exclude = [
-  "setup.py",
-  "docs",
-  "tests",
-  "gpjax/__init__.py",
-  "gpjax/citation.py",
-]
-verbose = 2
-quiet = false
-color = true

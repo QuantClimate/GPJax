@@ -13,7 +13,6 @@
 # limitations under the License.
 # ==============================================================================
 
-import abc
 import typing as tp
 
 from jax import vmap
@@ -24,12 +23,13 @@ from jaxtyping import (
 import lineax as lx
 
 import gpjax
+from gpjax._value_equality import _ValueEquality
 from gpjax.typing import Array
 
 K = tp.TypeVar("K", bound="gpjax.kernels.base.AbstractKernel")
 
 
-class AbstractKernelComputation:
+class AbstractKernelComputation(_ValueEquality):
     r"""Abstract class for kernel computations.
 
     This class defines the interface for computing the covariance matrix of a kernel
@@ -39,6 +39,8 @@ class AbstractKernelComputation:
     methods. If a non-standard interface is required, the subclass should override the
     public methods of this class.
 
+    Two computation engines are equal when they have the same type and the same
+    attributes.
     """
 
     def _gram(
@@ -69,10 +71,10 @@ class AbstractKernelComputation:
             lx.MatrixLinearOperator(Kxx), lx.positive_semidefinite_tag
         )
 
-    @abc.abstractmethod
     def _cross_covariance(
         self, kernel: K, x: Num[Array, "N D"], y: Num[Array, "M D"]
-    ) -> Float[Array, "N M"]: ...
+    ) -> Float[Array, "N M"]:
+        return vmap(lambda x: vmap(lambda y: kernel(x, y))(y))(x)
 
     def cross_covariance(
         self, kernel: K, x: Num[Array, "N D"], y: Num[Array, "M D"]

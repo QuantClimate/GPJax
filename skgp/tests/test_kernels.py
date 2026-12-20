@@ -12,7 +12,6 @@ import re
 import warnings
 
 import equinox as eqx
-import gpjax as gpx
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -20,6 +19,7 @@ import paramax
 import polars as pl
 import pytest
 
+import gpjax as gpx
 from helpers import SCALES_FEATURES, capturing_records, scales_data, sine_data
 import skgp
 from skgp import GPClassifier, GPRegressor, SparseGPClassifier, SparseGPRegressor
@@ -141,7 +141,8 @@ def test_a_kernel_with_one_length_scale_keeps_one(lengthscale):
 
 
 def test_a_value_gpjax_holds_as_a_plain_array_is_learned_and_reported():
-    # GPJax's polynomial kernel keeps a `shift` given as an array as it is.
+    # The oldest GPJax that skgp permits keeps a polynomial kernel's `shift` given as an
+    # array as it is; current GPJax wraps it as a parameter. skgp learns and reports both.
     kernel = gpx.kernels.Polynomial(shift=jnp.array(1.0))
     # A short fit: this test checks that the shift is learned and reported.
     with warnings.catch_warnings():

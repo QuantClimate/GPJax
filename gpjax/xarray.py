@@ -641,7 +641,8 @@ def from_xarray(
             NaN is present when ``dropna=False``), or a transform rejects its
             columns.
         TypeError: If ``inputs`` is a single string, or the target or an input
-            is not numeric (inputs may also be ``datetime64``).
+            is not numeric (inputs may also be ``datetime64``; a
+            ``timedelta64`` is not numeric).
     """
     if isinstance(inputs, str):
         raise TypeError(
@@ -873,11 +874,16 @@ def _column(
 
 def _as_float(values: np.ndarray, description: str) -> np.ndarray:
     r"""Cast numeric or boolean ``values`` to float; reject anything else."""
-    if np.issubdtype(values.dtype, np.number) or np.issubdtype(values.dtype, np.bool_):
+    is_number = np.issubdtype(values.dtype, np.number) or np.issubdtype(
+        values.dtype, np.bool_
+    )
+    # NumPy calls timedelta64 a number, but its integer value has no fixed unit.
+    if is_number and not np.issubdtype(values.dtype, np.timedelta64):
         return values.astype(float)
     raise TypeError(
         f"{description} has dtype {values.dtype}, which is not numeric; convert "
-        "it before calling from_xarray"
+        "it to numbers in the unit you want (for example, a timedelta64 to "
+        "hours) before calling from_xarray"
     )
 
 

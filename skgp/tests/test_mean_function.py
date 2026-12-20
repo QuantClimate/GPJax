@@ -4,7 +4,6 @@ nothing. Near the data the curve follows the data whatever it is."""
 import json
 import pickle
 
-import gpjax as gpx
 import jax.numpy as jnp
 from loguru import logger
 import numpy as np
@@ -12,6 +11,7 @@ import paramax
 import polars as pl
 import pytest
 
+import gpjax as gpx
 from skgp import GPClassifier, GPRegressor, SparseGPClassifier, SparseGPRegressor
 from skgp.sklearn import GaussianProcessRegressor
 

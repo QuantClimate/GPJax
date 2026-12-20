@@ -6,6 +6,7 @@ import jax.random as jr
 from jaxtyping import Float
 import numpy as np
 
+from gpjax._value_equality import _ValueEquality
 from gpjax.parameters import val
 from gpjax.typing import (
     Array,
@@ -22,8 +23,12 @@ L = tp.TypeVar("L", bound="AbstractLikelihood")
 GL = tp.TypeVar("GL", bound="Gaussian")
 
 
-class AbstractIntegrator:
-    r"""Base class for integrators."""
+class AbstractIntegrator(_ValueEquality):
+    r"""Base class for integrators.
+
+    Two integrators are equal when they have the same type and the same
+    attributes.
+    """
 
     @abc.abstractmethod
     def integrate(
@@ -76,32 +81,6 @@ class AbstractIntegrator:
         """
         del key
         return self.integrate(fun, y, mean, variance, likelihood)
-
-    def __eq__(self, other: object) -> bool:
-        r"""Compare two integrators by their type and their settings.
-
-        A likelihood keeps its integrator as a static pytree field, and JAX
-        compares static fields with `==`. With this comparison, two likelihoods
-        that are built with equal integrators are equal pytrees: `jax.vmap` can
-        stack them, and a jit-compiled function does not compile again for the
-        second one.
-
-        Args:
-            other: The object to compare with.
-
-        Returns:
-            `True` if `other` has the same type and the same attributes.
-        """
-        if type(self) is not type(other):
-            return False
-        try:
-            return bool(vars(self) == vars(other))
-        except (TypeError, ValueError):
-            return self is other
-
-    def __hash__(self) -> int:
-        r"""Hash an integrator by its type, in agreement with `__eq__`."""
-        return hash(type(self))
 
 
 class GHQuadratureIntegrator(AbstractIntegrator):
@@ -277,8 +256,18 @@ class AnalyticalGaussianIntegrator(AbstractIntegrator):
 
         Returns:
             Float[Array, 'N']: The expected log likelihood.
+
+        Raises:
+            ValueError: If ``obs_stddev`` has more than one value and not one
+                value for each column of ``y``.
         """
         obs_stddev = val(likelihood.obs_stddev).squeeze()
+        if obs_stddev.size > 1 and obs_stddev.size != y.shape[1]:
+            raise ValueError(
+                "AnalyticalGaussianIntegrator needs one obs_stddev, or one for each "
+                f"column of y ({y.shape[1]}); got {obs_stddev.size} values. Only "
+                "the exact posterior supports one noise value for each data row."
+            )
         sq_error = jnp.square(y - mean)
         log2pi = jnp.log(2.0 * jnp.pi)
         expectation = jnp.sum(

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from gpjax.linalg import BlockDiag, Kronecker, add_jitter, cholesky_factor, logdet
 import jax.numpy as jnp
 import jax.random as jr
 import lineax as lx
 
 from benchmarks._setup import KEY, realise
+from gpjax.linalg import BlockDiag, Kronecker, add_jitter, cholesky_factor, logdet
 
 
 def _spd(n: int, key=KEY) -> jnp.ndarray:

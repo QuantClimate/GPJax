@@ -366,7 +366,7 @@ plt.show()
 # where $\mathbf{Y}_c$ is the column-centred observation matrix. The next step
 # extracts the top $m$ eigenvectors and eigenvalues of $\hat{\boldsymbol{\Sigma}}$.
 # The function then sets $\mathbf{U}_{\text{latent}}$ to the eigenvectors. This
-# ensures that after SVD orthogonalisation the columns of $\mathbf{U}$ align with
+# ensures that after QR orthogonalisation the columns of $\mathbf{U}$ align with
 # the principal directions of output variation. Finally, $\mathbf{S}$ is set to
 # the corresponding eigenvalues, giving the scaling an informative starting point.
 # In this final step, the eigenvalues are floored at $10^{-6}$ for numerical stability.
@@ -383,24 +383,23 @@ model = gpx.models.create_oilmm_from_data(
 )
 
 # %% [markdown]
-# ### Enforcing orthogonality via SVD
+# ### Enforcing orthogonality via QR
 #
 # The [`OrthogonalMixingMatrix`](#gpjax.models.OrthogonalMixingMatrix) parameter
 # stores an unconstrained matrix
-# $\mathbf{U}_{\text{latent}} \in \mathbb{R}^{p \times m}$ and projects it onto
+# $\mathbf{U}_{\text{latent}} \in \mathbb{R}^{p \times m}$ and maps it onto
 # the Stiefel manifold (the set of matrices with orthonormal columns) at each
-# forward pass using SVD:
+# forward pass with the QR decomposition:
 #
 # $$
-# \begin{aligned}
-# \mathbf{U}_{\text{SVD}},\,\_,\,\mathbf{V}^\top
-# & = \operatorname{SVD}(\mathbf{U}_{\text{latent}}), \\
-# \mathbf{U} & = \mathbf{U}_{\text{SVD}}\,\mathbf{V}^\top.
-# \end{aligned}
+# \mathbf{U}_{\text{latent}} = \mathbf{Q}\,\mathbf{R}, \qquad
+# \mathbf{U} = \mathbf{Q}.
 # $$ (eq-oilmm-stiefel-projection)
 #
 # This ensures $\mathbf{U}^\top\mathbf{U} = \mathbf{I}_m$ exactly, regardless
-# of the optimiser's updates to the unconstrained representation.
+# of the optimiser's updates to the unconstrained representation. The gradient
+# of QR stays correct when the singular values of $\mathbf{U}_{\text{latent}}$
+# are equal, as they are at the eigenvector start above.
 
 # %%
 U = model.mixing_matrix.U

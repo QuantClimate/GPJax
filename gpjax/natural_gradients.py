@@ -87,24 +87,10 @@ from gpjax.variational_families import (
     DualVariationalGaussian,
     VariationalGaussian,
     _symmetrise,
+    _tri_solve,
 )
 
 VF = tp.TypeVar("VF", bound=AbstractVariationalFamily)
-
-
-def _lower_solve(
-    factor: Float[Array, "M M"], rhs: Float[Array, "M K"]
-) -> Float[Array, "M K"]:
-    """Solve ``factor @ x = rhs`` for lower-triangular ``factor``.
-
-    Args:
-        factor: A lower-triangular matrix with a strictly positive diagonal.
-        rhs: The right-hand side of the triangular system.
-
-    Returns:
-        The solution ``x``.
-    """
-    return jsp.linalg.solve_triangular(factor, rhs, lower=True)
 
 
 def _upper_solve(
@@ -195,7 +181,7 @@ def natural_from_moments(
         [-0.5, -0.5]
     """
     num_inducing = variational_root_covariance.shape[0]
-    root_inverse = _lower_solve(
+    root_inverse = _tri_solve(
         variational_root_covariance,
         jnp.eye(num_inducing, dtype=variational_root_covariance.dtype),
     )
@@ -292,10 +278,10 @@ def moments_from_natural(
     precision = _symmetrise(-2.0 * natural_matrix)
     identity = jnp.eye(num_inducing, dtype=precision.dtype)
     root_precision = jnp.linalg.cholesky(precision + map_jitter * identity)
-    root_precision_inverse = _lower_solve(root_precision, identity)
+    root_precision_inverse = _tri_solve(root_precision, identity)
     covariance = _symmetrise(root_precision_inverse.T @ root_precision_inverse)
     variational_mean = _upper_solve(
-        root_precision.T, _lower_solve(root_precision, natural_vector)
+        root_precision.T, _tri_solve(root_precision, natural_vector)
     )
     root_covariance = jnp.linalg.cholesky(covariance + map_jitter * identity)
     return variational_mean, root_covariance
@@ -527,7 +513,7 @@ def _first_valid_trial(
         root_precision = jnp.linalg.cholesky(precision + map_jitter * identity)
         trial_mean = _upper_solve(
             root_precision.T,
-            _lower_solve(root_precision, natural_vector - step_size * gradient_vector),
+            _tri_solve(root_precision, natural_vector - step_size * gradient_vector),
         )
         return jnp.all(jnp.isfinite(root_precision)) & jnp.all(jnp.isfinite(trial_mean))
 

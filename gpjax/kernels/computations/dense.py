@@ -13,27 +13,10 @@
 # limitations under the License.
 # ==============================================================================
 
-import typing as tp
-
-from jax import vmap
-from jaxtyping import Float
-
 from gpjax.kernels.computations.base import AbstractKernelComputation
-from gpjax.typing import Array
-
-if tp.TYPE_CHECKING:
-    from gpjax.kernels.base import AbstractKernel
-
-K = tp.TypeVar("K", bound="AbstractKernel")
 
 
 class DenseKernelComputation(AbstractKernelComputation):
     r"""Dense kernel computation class. Operations with the kernel assume
     a dense gram matrix structure.
     """
-
-    def _cross_covariance(
-        self, kernel: K, x: Float[Array, "N D"], y: Float[Array, "M D"]
-    ) -> Float[Array, "N M"]:
-        cross_cov = vmap(lambda x: vmap(lambda y: kernel(x, y))(y))(x)
-        return cross_cov

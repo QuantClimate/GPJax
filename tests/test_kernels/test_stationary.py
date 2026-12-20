@@ -17,6 +17,14 @@ import dataclasses
 from itertools import product
 from typing import Any
 
+import jax
+from jax import config
+import jax.numpy as jnp
+import lineax as lx
+import paramax
+from paramax import AbstractUnwrappable
+import pytest
+
 from gpjax.kernels.computations import AbstractKernelComputation
 from gpjax.kernels.stationary import (
     RBF,
@@ -35,13 +43,6 @@ from gpjax.parameters import (
     SigmoidBounded,
     val,
 )
-import jax
-from jax import config
-import jax.numpy as jnp
-import lineax as lx
-import paramax
-from paramax import AbstractUnwrappable
-import pytest
 
 # Enable Float64 for more stable matrix inversions.
 config.update("jax_enable_x64", True)
@@ -118,12 +119,10 @@ def test_init_override_paramtype(kernel_request):
     assert isinstance(k.variance, NonNegativeReal)
 
     for param in params:
-        # Extra kernel params (like period, power, alpha) are now wrapped
-        # as PositiveReal when a raw scalar is provided, ensuring they
-        # participate correctly in gradient-based optimisation.
+        # A float period, power or alpha is wrapped, so that the optimisers train it.
         attr = getattr(k, param)
-        if isinstance(attr, AbstractUnwrappable):
-            assert jnp.allclose(attr.unwrap(), jnp.asarray(params[param]))
+        assert isinstance(attr, AbstractUnwrappable)
+        assert jnp.allclose(val(attr), jnp.asarray(params[param]))
 
 
 @pytest.mark.parametrize("kernel", [k[0] for k in TESTED_KERNELS])

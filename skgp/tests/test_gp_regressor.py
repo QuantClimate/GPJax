@@ -2,11 +2,11 @@ import inspect
 import re
 from typing import Literal
 
-from gpjax.kernels import AbstractKernel
-from gpjax.mean_functions import AbstractMeanFunction
 import polars as pl
 import pytest
 
+from gpjax.kernels import AbstractKernel
+from gpjax.mean_functions import AbstractMeanFunction
 from skgp import GPRegressor, SparseGPRegressor
 
 

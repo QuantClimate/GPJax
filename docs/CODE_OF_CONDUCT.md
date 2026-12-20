@@ -22,6 +22,6 @@ This code of conduct applies to all communication: this includes IRC, the mailin
   - Repeated harassment of others. In general, if someone asks you to stop, then stop.
 - When we disagree, we try to understand why. Disagreements, both social and technical, happen all the time and GPJax is no exception. It is important that we resolve disagreements and differing views constructively. Remember that we're different. The strength of GPJax comes from its varied community, people from a wide range of backgrounds. Different people have different perspectives on issues. Being unable to understand why someone holds a viewpoint doesn't mean that they're wrong. Don't forget that it is human to err and blaming each other doesn't get us anywhere, rather offer to help resolving issues and to help learn from mistakes.
 
-If you have experienced or witnessed any behaviour that violates anything in this document, then please report it through [our contact form](https://jaxgaussianprocesses.com/contact/).
+If you have experienced or witnessed any behaviour that violates anything in this document, then please report it through [our contact form](https://quantclimate.com/contact).
 
 Text adapted from the [Speak Up! project](http://web.archive.org/web/20141109123859/http://speakup.io/coc.html) and [Django](https://www.djangoproject.com/conduct/)

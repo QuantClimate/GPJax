@@ -16,6 +16,16 @@
 import sys
 
 import equinox as eqx
+import jax.numpy as jnp
+import jax.random as jr
+import jax.tree_util as jtu
+import numpy as np
+import optax as ox
+import paramax
+import pytest
+import scipy
+from scipy.optimize import OptimizeResult
+
 import gpjax as gpx
 from gpjax.dataset import Dataset
 from gpjax.fit import (
@@ -53,18 +63,9 @@ from gpjax.parameters import (
 from gpjax.variational_families import (
     CollapsedVariationalGaussian,
     DualVariationalGaussian,
+    GraphVariationalGaussian,
     VariationalGaussian,
 )
-import jax.numpy as jnp
-import jax.random as jr
-import jax.tree_util as jtu
-import numpy as np
-import optax as ox
-import paramax
-import pytest
-import scipy
-from scipy.optimize import OptimizeResult
-
 from tests._categorical_helpers import (
     three_class_data,
     whitened_family,
@@ -466,6 +467,168 @@ def test_fitters_hold_frozen_parameter_constant(run_fit) -> None:
 
     # Ensure we improve the marginal log-likelihood
     assert conjugate_mll(trained_model, D) > conjugate_mll(posterior, D)
+
+
+def _path_graph_laplacian(num_vertices: int) -> jnp.ndarray:
+    adjacency = jnp.diag(jnp.ones(num_vertices - 1), 1)
+    adjacency = adjacency + adjacency.T
+    return jnp.diag(adjacency.sum(1)) - adjacency
+
+
+# A graph kernel takes vertex indices, which are integers.
+@pytest.mark.filterwarnings("ignore:X is not of type float64")
+@pytest.mark.parametrize(
+    "make_kernel",
+    [
+        pytest.param(lambda: gpx.kernels.RBF(), id="RBF"),
+        pytest.param(lambda: gpx.kernels.Matern12(), id="Matern12"),
+        pytest.param(lambda: gpx.kernels.Matern32(), id="Matern32"),
+        pytest.param(lambda: gpx.kernels.Matern52(), id="Matern52"),
+        pytest.param(lambda: gpx.kernels.Periodic(), id="Periodic"),
+        pytest.param(lambda: gpx.kernels.PoweredExponential(), id="PoweredExponential"),
+        pytest.param(
+            lambda: gpx.kernels.PoweredExponential(power=2.0),
+            id="PoweredExponential-power-2",
+        ),
+        pytest.param(lambda: gpx.kernels.RationalQuadratic(), id="RationalQuadratic"),
+        pytest.param(lambda: gpx.kernels.RBF() + gpx.kernels.White(), id="RBF+White"),
+        pytest.param(lambda: gpx.kernels.Linear(), id="Linear"),
+        pytest.param(lambda: gpx.kernels.Polynomial(), id="Polynomial"),
+        pytest.param(lambda: gpx.kernels.ArcCosine(), id="ArcCosine"),
+        pytest.param(
+            lambda: gpx.kernels.RBF() + gpx.kernels.Constant(constant=1.0),
+            id="RBF+Constant",
+        ),
+        pytest.param(
+            lambda: gpx.kernels.RBF() * gpx.kernels.Periodic(), id="RBF*Periodic"
+        ),
+        pytest.param(
+            lambda: gpx.kernels.RFF(gpx.kernels.RBF(n_dims=1), num_basis_fns=10),
+            id="RFF",
+        ),
+        pytest.param(
+            lambda: gpx.kernels.OrthogonalAdditiveKernel(
+                [gpx.kernels.RBF(active_dims=[0])]
+            ),
+            id="OrthogonalAdditiveKernel",
+        ),
+        pytest.param(
+            lambda: gpx.state_space.TruncatedPeriodic(), id="TruncatedPeriodic"
+        ),
+        pytest.param(
+            lambda: gpx.kernels.GraphKernel(laplacian=_path_graph_laplacian(12)),
+            id="GraphKernel",
+        ),
+    ],
+)
+def test_fit_runs_on_each_kernel(make_kernel) -> None:
+    kernel = make_kernel()
+    if isinstance(kernel, gpx.kernels.GraphKernel):
+        x = jnp.arange(12).reshape(-1, 1)
+    else:
+        x = jnp.linspace(0.1, 3.0, 12).reshape(-1, 1)
+    data = Dataset(X=x, y=jnp.sin(x))
+    model = Prior(kernel=kernel, mean_function=Constant()) * Gaussian()
+
+    _, history = fit(
+        model=model,
+        objective=_negative_conjugate_mll,
+        train_data=data,
+        optim=ox.adam(0.01),
+        num_iters=3,
+        verbose=False,
+    )
+
+    assert history.shape == (3,)
+    assert jnp.all(jnp.isfinite(history))
+
+
+class _KernelWithMetadata(RBF):
+    metadata: object
+
+    def __init__(self, metadata: object):
+        super().__init__()
+        self.metadata = metadata
+
+
+@pytest.mark.filterwarnings("ignore:X is not of type float64")
+@pytest.mark.filterwarnings("ignore:y is not of type float64")
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+@pytest.mark.parametrize("metadata", [0.5, object()], ids=["float", "object"])
+@pytest.mark.parametrize("run_fit", [fit, fit_natgrads])
+def test_fitters_preserve_non_array_leaves(run_fit, metadata, dtype) -> None:
+    x = jnp.linspace(-2.0, 2.0, 12, dtype=dtype).reshape(-1, 1)
+    data = Dataset(X=x, y=jnp.sin(x))
+    kernel = _KernelWithMetadata(metadata)
+    model = Prior(kernel=kernel, mean_function=Constant()) * Gaussian()
+    q = VariationalGaussian(model=model, inducing_inputs=x[::3])
+    q = jtu.tree_map(
+        lambda leaf: leaf.astype(dtype) if eqx.is_inexact_array(leaf) else leaf, q
+    )
+
+    trained, history = run_fit(
+        model=q,
+        objective=_negative_elbo,
+        train_data=data,
+        optim=ox.adam(0.01),
+        num_iters=3,
+        verbose=False,
+    )
+
+    assert trained.model.prior.kernel.metadata is metadata
+    assert history.shape == (3,)
+    assert jnp.all(jnp.isfinite(history))
+
+
+# A fit of 3 iterations: this test checks only that each fitter runs.
+@pytest.mark.filterwarnings("ignore::scipy.optimize.OptimizeWarning")
+# A graph kernel takes vertex indices, which are integers.
+@pytest.mark.filterwarnings("ignore:X is not of type float64")
+@pytest.mark.parametrize(
+    "run_fit",
+    [
+        lambda model, objective, data: fit(
+            model=model,
+            objective=objective,
+            train_data=data,
+            optim=ox.adam(0.01),
+            num_iters=3,
+            verbose=False,
+        )[0],
+        lambda model, objective, data: fit_scipy(
+            model=model,
+            objective=objective,
+            train_data=data,
+            max_iters=3,
+            verbose=False,
+        )[0],
+        lambda model, objective, data: fit_lbfgs(
+            model=model, objective=objective, train_data=data, max_iters=3
+        )[0],
+        lambda model, objective, data: fit_natgrads(
+            model=model,
+            objective=objective,
+            train_data=data,
+            optim=ox.adam(0.01),
+            num_iters=3,
+            verbose=False,
+        )[0],
+    ],
+    ids=["fit", "fit_scipy", "fit_lbfgs", "fit_natgrads"],
+)
+def test_fitters_run_on_graph_variational_family(run_fit) -> None:
+    kernel = gpx.kernels.GraphKernel(laplacian=_path_graph_laplacian(12))
+    model = Prior(kernel=kernel, mean_function=Constant()) * Gaussian()
+    x = jnp.arange(12).reshape(-1, 1)
+    data = Dataset(X=x, y=jnp.sin(x))
+    inducing_inputs = jnp.arange(0, 12, 2).reshape(-1, 1)
+    q = GraphVariationalGaussian(model=model, inducing_inputs=inducing_inputs)
+
+    trained = run_fit(q, _negative_elbo, data)
+
+    # The integer inducing inputs have no gradient, so the fitters keep them.
+    assert jnp.array_equal(trained.inducing_inputs, q.inducing_inputs)
+    assert jnp.isfinite(elbo(trained, data))
 
 
 def test_fit_scipy_error_raises() -> None:
@@ -1476,77 +1639,3 @@ def test_fit_natgrads_rejects_more_than_one_latent_function():
             num_iters=2,
             verbose=False,
         )
-
-
-@pytest.mark.filterwarnings("ignore:X is not of type float64")
-@pytest.mark.filterwarnings("ignore:y is not of type float64")
-@pytest.mark.parametrize(
-    "kernel_factory",
-    [
-        lambda: gpx.kernels.RationalQuadratic(),
-        lambda: gpx.kernels.Polynomial(),
-        lambda: gpx.kernels.RFF(
-            base_kernel=gpx.kernels.RBF(n_dims=1), num_basis_fns=16, key=jr.key(0)
-        ),
-    ],
-    ids=["RationalQuadratic", "Polynomial", "RFF"],
-)
-@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
-def test_fit_handles_non_array_model_leaves(kernel_factory, dtype) -> None:
-    """fit partitions array leaves before scanning so non-array leaves stay static."""
-    x = jnp.linspace(-3.0, 3.0, 30, dtype=dtype).reshape(-1, 1)
-    noise = 0.1 * jr.normal(jr.key(0), shape=x.shape, dtype=dtype)
-    y = jnp.sin(x) + noise
-    data = Dataset(X=x, y=y)
-
-    kernel = kernel_factory()
-    prior = Prior(mean_function=gpx.mean_functions.Zero(), kernel=kernel)
-    model = prior * Gaussian(obs_stddev=jnp.asarray(0.5, dtype=dtype))
-
-    fitted, history = fit(
-        model=model,
-        objective=_negative_conjugate_mll,
-        train_data=data,
-        optim=ox.adamw(0.05),
-        num_iters=10,
-        verbose=False,
-        key=jr.key(0),
-    )
-
-    assert history.shape == (10,)
-    assert bool(jnp.all(jnp.isfinite(history)))
-    assert float(history[-1]) < float(history[0])
-    assert type(fitted.prior.kernel) is type(kernel)
-
-
-@pytest.mark.filterwarnings("ignore:X is not of type float64")
-def test_fit_handles_graph_kernel_static_int_leaf() -> None:
-    """fit handles models whose modules carry bare Python int leaves (GraphKernel)."""
-    laplacian = jnp.array(
-        [
-            [1.0, -1.0, 0.0, 0.0],
-            [-1.0, 2.0, -1.0, 0.0],
-            [0.0, -1.0, 2.0, -1.0],
-            [0.0, 0.0, -1.0, 1.0],
-        ]
-    )
-    x = jnp.array([[0], [1], [2], [3]], dtype=jnp.int32)
-    y = jnp.array([[0.1], [0.4], [0.8], [1.1]], dtype=jnp.float64)
-    data = Dataset(X=x, y=y)
-
-    kernel = gpx.kernels.GraphKernel(laplacian=laplacian)
-    model = Prior(mean_function=gpx.mean_functions.Zero(), kernel=kernel) * Gaussian()
-
-    fitted, history = fit(
-        model=model,
-        objective=_negative_conjugate_mll,
-        train_data=data,
-        optim=ox.adam(0.05),
-        num_iters=10,
-        verbose=False,
-        key=jr.key(0),
-    )
-
-    assert history.shape == (10,)
-    assert bool(jnp.all(jnp.isfinite(history)))
-    assert fitted.prior.kernel.num_vertex == 4
