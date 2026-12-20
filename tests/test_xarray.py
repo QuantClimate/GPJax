@@ -708,6 +708,561 @@ def test_scatter_rejects_values_that_do_not_match_the_grid(field):
         spec.scatter(np.zeros(data.n), name="x", dims=("sample",))
 
 
+# --- Multi-variable targets --------------------------------------------------
+
+
+@pytest.fixture
+def wind_field() -> xr.Dataset:
+    """A (time=2, lat=2, lon=3) wind field with u10, v10, and elevation."""
+    times = np.array(["2020-01-01", "2020-01-03"], dtype="datetime64[ns]")
+    lats = np.array([10.0, 20.0])
+    lons = np.array([0.0, 1.0, 2.0])
+    u10 = np.arange(12, dtype=float).reshape(2, 2, 3)
+    v10 = (np.arange(12, dtype=float) * -2.0 + 5.0).reshape(2, 2, 3)
+    elevation = np.array([[100.0, 200.0, 300.0], [400.0, 500.0, 600.0]])
+    return xr.Dataset(
+        {
+            "u10": (("time", "lat", "lon"), u10, {"units": "m/s", "long_name": "u"}),
+            "v10": (("time", "lat", "lon"), v10, {"units": "m s-1", "long_name": "v"}),
+            "elevation": (("lat", "lon"), elevation),
+        },
+        coords={"time": times, "lat": lats, "lon": lons},
+    )
+
+
+def _toy_multi_predict_fn(inputs):
+    """Deterministic two-output posterior returning blocked-order moments."""
+    mean_u = inputs.sum(axis=1)
+    mean_v = -2.0 * inputs[:, 0] + 3.0
+    var_u = inputs[:, 0] ** 2 + 1.0
+    var_v = inputs[:, -1] ** 2 + 2.0
+    return _diagonal_gaussian(
+        jnp.concatenate([mean_u, mean_v]),
+        jnp.concatenate([var_u, var_v]),
+    )
+
+
+def test_multi_target_from_xarray_shapes_order_and_attrs(wind_field):
+    data, spec = from_xarray(wind_field, target=["u10", "v10"], inputs=["lon", "lat"])
+
+    assert isinstance(data, Dataset)
+    assert data.X.shape == (12, 2)
+    assert data.y.shape == (12, 2)
+    assert data.multi_output
+    assert data.num_outputs == 2
+    np.testing.assert_array_equal(data.y[:, 0], np.arange(12.0))
+    np.testing.assert_array_equal(data.y[:, 1], np.arange(12.0) * -2.0 + 5.0)
+    assert spec.targets == ("u10", "v10")
+    assert spec.num_outputs == 2
+    assert spec.targets_attrs == {
+        "u10": {"units": "m/s", "long_name": "u"},
+        "v10": {"units": "m s-1", "long_name": "v"},
+    }
+    assert repr(spec) == (
+        "GridSpec(targets=('u10', 'v10'), inputs=('lon', 'lat'), "
+        "grid={'time': 2, 'lat': 2, 'lon': 3}, kept=12, dropped=0)"
+    )
+
+
+def test_single_element_target_sequence_matches_string_target(field):
+    data_str, spec_str = from_xarray(field, target="t2m", inputs=["lat", "lon"])
+    data_seq, spec_seq = from_xarray(field, target=["t2m"], inputs=["lat", "lon"])
+
+    np.testing.assert_array_equal(data_seq.X, data_str.X)
+    np.testing.assert_array_equal(data_seq.y, data_str.y)
+    assert spec_seq.target == "t2m"
+    assert spec_seq.targets == ("t2m",)
+    assert spec_seq.target_attrs == {"units": "K"}
+    assert spec_seq.targets_attrs == {"t2m": {"units": "K"}}
+    assert spec_seq.num_outputs == 1
+    assert repr(spec_seq) == repr(spec_str)
+
+
+def test_single_target_properties_reject_multi_target_spec(wind_field):
+    _, spec = from_xarray(wind_field, target=["u10", "v10"], inputs=["lat", "lon"])
+
+    with pytest.raises(ValueError, match=r"spec\.targets"):
+        _ = spec.target
+    with pytest.raises(ValueError, match=r"spec\.targets_attrs"):
+        _ = spec.target_attrs
+
+
+def test_multi_target_transposes_reordered_dims_to_first_target(wind_field):
+    # Store v10 with dims in reverse order relative to u10.
+    v10_transposed = wind_field["v10"].transpose("lon", "lat", "time")
+    dataset = wind_field.assign(v10=v10_transposed)
+
+    data, spec = from_xarray(dataset, target=["u10", "v10"], inputs=["lat", "lon"])
+
+    assert spec.dims == ("time", "lat", "lon")
+    np.testing.assert_array_equal(data.y[:, 0], wind_field["u10"].values.ravel())
+    np.testing.assert_array_equal(data.y[:, 1], wind_field["v10"].values.ravel())
+
+
+def test_multi_target_drops_cells_where_any_target_or_input_is_nan(wind_field):
+    wind_field["u10"][0, 0, 0] = np.nan
+    wind_field["v10"][1, 1, 2] = np.nan
+    wind_field["elevation"][0, 2] = np.nan  # drops 2 time slices
+
+    data, spec = from_xarray(
+        wind_field, target=["u10", "v10"], inputs=["lat", "elevation"]
+    )
+
+    assert spec.n_dropped == 4
+    assert data.n == 8
+    assert data.y.shape == (8, 2)
+    assert not np.isnan(np.asarray(data.X)).any()
+    assert not np.isnan(np.asarray(data.y)).any()
+    assert not spec.mask[0, 0, 0]
+    assert not spec.mask[1, 1, 2]
+    assert not spec.mask[0, 0, 2]
+    assert not spec.mask[1, 0, 2]
+
+
+def test_multi_target_dropna_false_raises_on_nan_in_any_target(wind_field):
+    wind_field["v10"][1, 0, 1] = np.nan
+
+    with pytest.raises(ValueError, match="1 cell"):
+        from_xarray(
+            wind_field, target=["u10", "v10"], inputs=["lat", "lon"], dropna=False
+        )
+
+
+def test_multi_target_raises_when_union_of_nans_removes_all_cells(wind_field):
+    wind_field["u10"][0, :, :] = np.nan
+    wind_field["v10"][1, :, :] = np.nan
+
+    with pytest.raises(ValueError, match="no cells"):
+        from_xarray(wind_field, target=["u10", "v10"], inputs=["lat", "lon"])
+
+
+@pytest.mark.parametrize(
+    ("target", "inputs", "message"),
+    [
+        ([], ["lat"], "at least one"),
+        (["u10", "u10"], ["lat"], "duplicate"),
+        (["u10", "v10"], ["lat", "v10"], "target 'v10'"),
+        (["u10", "v10"], ["u10", "v10"], r"\['u10', 'v10'\]"),
+        (["u10", "missing_var"], ["lat"], "missing_var"),
+        (["u10", "elevation"], ["lat"], "same grid"),
+    ],
+)
+def test_multi_target_validation_errors(wind_field, target, inputs, message):
+    with pytest.raises(ValueError, match=message):
+        from_xarray(wind_field, target=target, inputs=inputs)
+
+
+def test_multi_target_rejects_disjoint_target_dims(wind_field):
+    wind_field["pressure"] = (("time", "lat", "level"), np.zeros((2, 2, 3)))
+
+    with pytest.raises(ValueError, match=r"pressure.*same grid"):
+        from_xarray(wind_field, target=["u10", "pressure"], inputs=["lat"])
+
+
+def test_multi_target_rejects_non_numeric_target(wind_field):
+    wind_field["regime"] = (
+        ("time", "lat", "lon"),
+        np.full((2, 2, 3), "calm"),
+    )
+
+    with pytest.raises(TypeError, match="regime"):
+        from_xarray(wind_field, target=["u10", "regime"], inputs=["lat"])
+
+
+def test_dataarray_rejects_multiple_targets_and_accepts_single_sequence(field):
+    with pytest.raises(ValueError, match="DataArray"):
+        from_xarray(field["t2m"], target=["t2m", "v10"], inputs=["lat"])
+
+    data, spec = from_xarray(field["t2m"], target=["t2m"], inputs=["lat", "lon"])
+    assert data.y.shape == (12, 1)
+    assert spec.target == "t2m"
+
+
+def test_multi_target_to_xarray_round_trips_blocked_moments(wind_field):
+    wind_field["u10"][0, 0, 0] = np.nan
+    wind_field["v10"][1, 1, 2] = np.nan
+    # Remove units from v10 to verify per-target variance units handling.
+    wind_field["v10"].attrs = {"long_name": "v"}
+    data, spec = from_xarray(wind_field, target=["u10", "v10"], inputs=["lat", "lon"])
+
+    blocked_mean = jnp.concatenate([data.y[:, 0], data.y[:, 1]])
+    blocked_var = jnp.concatenate([jnp.full(data.n, 2.0), jnp.full(data.n, 5.0)])
+    out = spec.to_xarray(_diagonal_gaussian(blocked_mean, blocked_var))
+
+    assert set(out.data_vars) == {
+        "u10_mean",
+        "u10_variance",
+        "v10_mean",
+        "v10_variance",
+    }
+    expected_u = wind_field["u10"].where(spec.mask).rename("u10_mean")
+    expected_v = wind_field["v10"].where(spec.mask).rename("v10_mean")
+    xr.testing.assert_identical(out["u10_mean"], expected_u)
+    xr.testing.assert_identical(out["v10_mean"], expected_v)
+    assert np.isnan(out["u10_variance"][0, 0, 0])
+    assert np.isnan(out["u10_variance"][1, 1, 2])
+    assert float(out["u10_variance"][0, 0, 1]) == 2.0
+    assert float(out["v10_variance"][0, 0, 1]) == 5.0
+    assert out["u10_variance"].attrs == {"units": "(m/s)^2", "long_name": "u"}
+    assert out["v10_variance"].attrs == {"long_name": "v"}
+
+
+def test_multi_target_to_xarray_rejects_wrong_distribution_length(wind_field):
+    data, spec = from_xarray(wind_field, target=["u10", "v10"], inputs=["lat", "lon"])
+
+    # Single-output length (12) instead of 2 * 12 = 24.
+    with pytest.raises(ValueError, match=r"12 points.*expects 24.*2 targets"):
+        spec.to_xarray(_diagonal_gaussian(np.zeros(data.n), np.ones(data.n)))
+
+
+def test_multi_target_samples_preserve_spatial_and_cross_output_correlation():
+    dataset = xr.Dataset(
+        {
+            "u10": (("site",), [1.0, 2.0], {"units": "m/s"}),
+            "v10": (("site",), [3.0, 4.0], {"units": "m s-1"}),
+        },
+        coords={"site": [0.0, 1.0]},
+    )
+    _, spec = from_xarray(dataset, target=["u10", "v10"], inputs=["site"])
+
+    # Blocked order: [u_0, u_1, v_0, v_1].
+    mean = jnp.array([1.0, -2.0, 5.0, 10.0])
+    covariance = np.array(
+        [
+            [1.0, 0.8, -0.6, -0.4],
+            [0.8, 1.0, -0.4, -0.6],
+            [-0.6, -0.4, 1.5, 0.9],
+            [-0.4, -0.6, 0.9, 1.5],
+        ]
+    )
+    dist = GaussianDistribution(
+        loc=mean,
+        scale=lx.MatrixLinearOperator(
+            jnp.asarray(covariance), lx.positive_semidefinite_tag
+        ),
+    )
+
+    out = spec.to_xarray(dist, num_samples=25_000, key=jr.key(0))
+
+    assert set(out.data_vars) == {"u10", "v10"}
+    assert out["u10"].dims == ("sample", "site")
+    assert out["v10"].dims == ("sample", "site")
+    assert out["u10"].attrs == {
+        "units": "m/s",
+        "description": "joint posterior predictive draws",
+    }
+    assert out["v10"].attrs == {
+        "units": "m s-1",
+        "description": "joint posterior predictive draws",
+    }
+    stacked = np.concatenate([out["u10"].values, out["v10"].values], axis=1)
+    np.testing.assert_allclose(stacked.mean(axis=0), np.asarray(mean), atol=0.04)
+    np.testing.assert_allclose(np.cov(stacked.T), covariance, atol=0.04)
+
+
+def test_multi_target_samples_refuse_diagonal_covariance_and_missing_key(wind_field):
+    data, spec = from_xarray(wind_field, target=["u10", "v10"], inputs=["lat", "lon"])
+    dist = _diagonal_gaussian(np.zeros(2 * data.n), np.ones(2 * data.n))
+
+    with pytest.raises(ValueError, match="key"):
+        spec.to_xarray(dist, num_samples=5)
+    with pytest.raises(ValueError, match='covariance="dense"'):
+        spec.to_xarray(dist, num_samples=5, key=jr.key(0))
+
+
+def test_multi_target_inputs_for_preserves_targets_and_attrs(wind_field):
+    _, spec = from_xarray(
+        wind_field,
+        target=["u10", "v10"],
+        inputs=["time", "lat", "elevation"],
+        transforms=[Standardise()],
+    )
+    grid = wind_field.drop_vars(["u10", "v10"])
+    grid["elevation"][0, 1] = np.nan
+
+    test_inputs, test_spec = spec.inputs_for(grid)
+
+    assert test_inputs.shape == (10, 3)
+    assert test_spec.targets == ("u10", "v10")
+    assert test_spec.targets_attrs == spec.targets_attrs
+    test_spec.targets_attrs["u10"]["extra"] = 1
+    assert "extra" not in spec.targets_attrs["u10"]
+
+
+@pytest.mark.parametrize("chunk_size", [1, 5, 12, 100])
+def test_multi_target_predict_matches_inputs_for_then_to_xarray(wind_field, chunk_size):
+    _, spec = from_xarray(
+        wind_field,
+        target=["u10", "v10"],
+        inputs=["time", "lat", "elevation"],
+        transforms=[Standardise()],
+    )
+    grid = wind_field.drop_vars(["u10", "v10"])
+    grid["elevation"][1, 2] = np.nan
+
+    test_inputs, test_spec = spec.inputs_for(grid)
+    expected = test_spec.to_xarray(_toy_multi_predict_fn(test_inputs))
+
+    out = spec.predict(_toy_multi_predict_fn, grid, chunk_size=chunk_size)
+
+    xr.testing.assert_allclose(out, expected)
+    assert np.isnan(out["u10_mean"][:, 1, 2]).all()
+    assert np.isnan(out["v10_mean"][:, 1, 2]).all()
+    assert out["u10_mean"].attrs == {"units": "m/s", "long_name": "u"}
+    assert out["u10_variance"].attrs == {"units": "(m/s)^2", "long_name": "u"}
+    assert out["v10_mean"].attrs == {"units": "m s-1", "long_name": "v"}
+    assert out["v10_variance"].attrs == {"units": "(m s-1)^2", "long_name": "v"}
+
+
+def test_multi_target_predict_compiles_once_for_every_chunk(wind_field):
+    _, spec = from_xarray(wind_field, target=["u10", "v10"], inputs=["lat", "lon"])
+    traces = []
+
+    def predict_fn(inputs):
+        traces.append(inputs.shape)
+        return _toy_multi_predict_fn(inputs)
+
+    spec.predict(predict_fn, wind_field.drop_vars(["u10", "v10"]), chunk_size=5)
+
+    assert traces == [(5, 2)]
+
+
+def test_multi_target_predict_rejects_wrong_shape(wind_field):
+    _, spec = from_xarray(wind_field, target=["u10", "v10"], inputs=["lat", "lon"])
+
+    # Single-output predict_fn returns length chunk_size instead of 2 * chunk_size.
+    with pytest.raises(ValueError, match=r"2 targets.*blocked order"):
+        spec.predict(_toy_predict_fn, wind_field, chunk_size=4)
+
+    # Interleaved 2D array (chunk_size, 2) must not be silently flattened.
+    class _TwoDResult:
+        def __init__(self, inputs):
+            self.mean = jnp.zeros((inputs.shape[0], 2))
+            self.variance = jnp.ones((inputs.shape[0], 2))
+
+    with pytest.raises(ValueError, match=r"2 targets.*blocked order"):
+        spec.predict(_TwoDResult, wind_field, chunk_size=4)
+
+
+def test_multi_target_predict_keeps_dask_grid_lazy(wind_field):
+    pytest.importorskip("dask")
+    _, spec = from_xarray(
+        wind_field, target=["u10", "v10"], inputs=["time", "lat", "elevation"]
+    )
+    grid = wind_field.drop_vars(["u10", "v10"])
+    grid["elevation"][1, 2] = np.nan
+    calls = []
+
+    def predict_fn(inputs):
+        calls.append(inputs.shape)
+        return _toy_multi_predict_fn(inputs)
+
+    lazy = spec.predict(predict_fn, grid.chunk({"lat": 1}), chunk_size=3)
+
+    for var in ("u10_mean", "u10_variance", "v10_mean", "v10_variance"):
+        assert lazy[var].chunks is not None
+    assert calls == []
+
+    eager = spec.predict(_toy_multi_predict_fn, grid, chunk_size=3)
+    xr.testing.assert_allclose(lazy.compute(), eager)
+
+
+def test_multi_target_predict_keeps_dask_coordinate_grid_lazy(wind_field):
+    pytest.importorskip("dask")
+    _, spec = from_xarray(wind_field, target=["u10", "v10"], inputs=["lat", "lon"])
+    calls = []
+
+    def predict_fn(inputs):
+        calls.append(inputs.shape)
+        return _toy_multi_predict_fn(inputs)
+
+    grid = wind_field.chunk({"lat": 1})
+    assert grid["lat"].chunks is None
+    lazy = spec.predict(predict_fn, grid, chunk_size=4)
+
+    assert lazy["u10_mean"].chunks == ((1, 1), (3,))
+    assert lazy["v10_variance"].chunks == ((1, 1), (3,))
+    assert calls == []
+
+    eager = spec.predict(_toy_multi_predict_fn, wind_field, chunk_size=4)
+    xr.testing.assert_allclose(lazy.compute(), eager)
+
+
+def test_multi_target_predict_handles_all_nan_dask_block(wind_field):
+    pytest.importorskip("dask")
+    _, spec = from_xarray(
+        wind_field, target=["u10", "v10"], inputs=["lat", "elevation"]
+    )
+    grid = wind_field.drop_vars(["u10", "v10"])
+    grid["elevation"][0, :] = np.nan  # entire first lat block is NaN
+
+    lazy = spec.predict(_toy_multi_predict_fn, grid.chunk({"lat": 1}), chunk_size=2)
+    computed = lazy.compute()
+    eager = spec.predict(_toy_multi_predict_fn, grid, chunk_size=2)
+
+    xr.testing.assert_allclose(computed, eager)
+    assert np.isnan(computed["u10_mean"][0, :]).all()
+    assert np.isnan(computed["v10_mean"][0, :]).all()
+
+
+def test_scatter_works_on_multi_target_spec(wind_field):
+    wind_field["u10"][0, 0, 0] = np.nan
+    data, spec = from_xarray(wind_field, target=["u10", "v10"], inputs=["lat", "lon"])
+    values = np.arange(2 * data.n, dtype=float).reshape(2, data.n)
+
+    out = spec.scatter(
+        values,
+        name="wind_components",
+        dims=("target",),
+        coords={"target": list(spec.targets)},
+        attrs={"units": "m/s"},
+    )
+
+    assert out.dims == ("target", "time", "lat", "lon")
+    assert list(out["target"].values) == ["u10", "v10"]
+    assert np.isnan(out.values[:, 0, 0, 0]).all()
+    np.testing.assert_array_equal(out.values[..., spec.mask], values)
+
+
+def _coupled_wind_grids() -> tuple[xr.Dataset, xr.Dataset]:
+    """Coarse noisy training grid and fine noise-free test grid of two coupled fields."""
+    rng = np.random.default_rng(0)
+
+    def make_grid(lats, lons, noise_std: float) -> xr.Dataset:
+        lat_grid, lon_grid = np.meshgrid(lats, lons, indexing="ij")
+        latent_a = np.sin(lat_grid / 25.0)
+        latent_b = np.cos(lon_grid / 30.0)
+        u10 = 1.2 * latent_a + 0.6 * latent_b
+        v10 = -0.7 * latent_a + 1.1 * latent_b
+        if noise_std > 0.0:
+            u10 = u10 + rng.normal(0.0, noise_std, size=u10.shape)
+            v10 = v10 + rng.normal(0.0, noise_std, size=v10.shape)
+        return xr.Dataset(
+            {
+                "u10": (("lat", "lon"), u10, {"units": "m/s"}),
+                "v10": (("lat", "lon"), v10, {"units": "m/s"}),
+            },
+            coords={"lat": lats, "lon": lons},
+        )
+
+    coarse = make_grid(
+        np.linspace(-60.0, 60.0, 7), np.linspace(0.0, 120.0, 7), noise_std=0.02
+    )
+    fine = make_grid(
+        np.linspace(-50.0, 50.0, 9), np.linspace(10.0, 110.0, 11), noise_std=0.0
+    )
+    return coarse, fine
+
+
+def test_oilmm_end_to_end_multi_target_workflow():
+    import gpjax as gpx
+
+    coarse, fine = _coupled_wind_grids()
+    data, spec = from_xarray(
+        coarse,
+        target=["u10", "v10"],
+        inputs=["lat", "lon"],
+        transforms=[Standardise()],
+    )
+
+    model = gpx.models.create_oilmm_from_data(
+        dataset=data,
+        num_latent_gps=2,
+        key=jr.key(0),
+        kernel=gpx.kernels.RBF(),
+    )
+    model, _ = gpx.fit_scipy(
+        model=model,
+        objective=lambda m, d: -gpx.models.oilmm_mll(m, d),
+        train_data=data,
+        max_iters=100,
+        verbose=False,
+    )
+
+    posterior = model.condition(data)
+    fine_inputs = fine.drop_vars(["u10", "v10"])
+    test_inputs, test_spec = spec.inputs_for(fine_inputs)
+    out = test_spec.to_xarray(posterior(test_inputs, covariance="diagonal"))
+
+    assert out["u10_mean"].sizes == {"lat": 9, "lon": 11}
+    assert out["v10_mean"].sizes == {"lat": 9, "lon": 11}
+    assert out["u10_mean"].attrs == {"units": "m/s"}
+    assert out["v10_variance"].attrs == {"units": "(m/s)^2"}
+    np.testing.assert_allclose(out["u10_mean"], fine["u10"], atol=0.15)
+    np.testing.assert_allclose(out["v10_mean"], fine["v10"], atol=0.15)
+
+    chunked = spec.predict(
+        lambda x: posterior(x, covariance="diagonal"),
+        fine_inputs,
+        chunk_size=30,
+    )
+    xr.testing.assert_allclose(chunked, out)
+
+    dense_dist = posterior(test_inputs, covariance="dense")
+    draws = test_spec.to_xarray(dense_dist, num_samples=64, key=jr.key(1))
+    assert draws["u10"].dims == ("sample", "lat", "lon")
+    assert draws["v10"].dims == ("sample", "lat", "lon")
+    assert np.isfinite(draws["u10"].values).all()
+    assert np.isfinite(draws["v10"].values).all()
+    np.testing.assert_allclose(draws["u10"].mean("sample"), out["u10_mean"], atol=0.1)
+    np.testing.assert_allclose(draws["v10"].mean("sample"), out["v10_mean"], atol=0.1)
+
+
+def test_icm_multioutput_gaussian_end_to_end_workflow():
+    import gpjax as gpx
+
+    coarse, fine = _coupled_wind_grids()
+    data, spec = from_xarray(
+        coarse,
+        target=["u10", "v10"],
+        inputs=["lat", "lon"],
+        transforms=[Standardise()],
+    )
+
+    coregionalization = gpx.parameters.CoregionalizationMatrix(
+        num_outputs=2, rank=2, key=jr.key(2)
+    )
+    kernel = gpx.kernels.ICMKernel(
+        base_kernel=gpx.kernels.RBF(lengthscale=jnp.array([1.0, 1.0])),
+        coregionalization_matrix=coregionalization,
+    )
+    prior = gpx.gps.Prior(mean_function=gpx.mean_functions.Zero(), kernel=kernel)
+    model = prior * gpx.likelihoods.MultiOutputGaussian(
+        num_outputs=2, obs_stddev=jnp.array([0.05, 0.05])
+    )
+    model, _ = gpx.fit_scipy(
+        model=model,
+        objective=lambda m, d: -gpx.objectives.conjugate_mll(m, d),
+        train_data=data,
+        max_iters=100,
+        verbose=False,
+    )
+
+    posterior = model.condition(data)
+    fine_inputs = fine.drop_vars(["u10", "v10"])
+    test_inputs, test_spec = spec.inputs_for(fine_inputs)
+    pred_dist = posterior(test_inputs)
+    out = test_spec.to_xarray(pred_dist)
+
+    assert out["u10_mean"].sizes == {"lat": 9, "lon": 11}
+    assert out["v10_mean"].sizes == {"lat": 9, "lon": 11}
+    assert out["u10_mean"].attrs == {"units": "m/s"}
+    assert out["v10_variance"].attrs == {"units": "(m/s)^2"}
+    np.testing.assert_allclose(out["u10_mean"], fine["u10"], atol=0.15)
+    np.testing.assert_allclose(out["v10_mean"], fine["v10"], atol=0.15)
+
+    chunked = spec.predict(posterior, fine_inputs, chunk_size=30)
+    xr.testing.assert_allclose(chunked, out)
+
+    draws = test_spec.to_xarray(pred_dist, num_samples=64, key=jr.key(3))
+    assert draws["u10"].dims == ("sample", "lat", "lon")
+    assert draws["v10"].dims == ("sample", "lat", "lon")
+    assert np.isfinite(draws["u10"].values).all()
+    assert np.isfinite(draws["v10"].values).all()
+    np.testing.assert_allclose(draws["u10"].mean("sample"), out["u10_mean"], atol=0.1)
+    np.testing.assert_allclose(draws["v10"].mean("sample"), out["v10_mean"], atol=0.1)
+
+
 # --- cftime calendars --------------------------------------------------------
 
 _NOLEAP_MONTH_DAYS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
@@ -1116,3 +1671,41 @@ def test_real_cftime_calendar_aliases_and_mismatches(field):
     _, dt64_spec = from_xarray(field, target="t2m", inputs=["time"])
     with pytest.raises(TypeError, match=r"datetime64.*cftime"):
         dt64_spec.inputs_for(train)
+
+
+def test_cftime_and_multi_variable_targets_work_together():
+    times = np.array(
+        [_FakeCFTime(2000, 1, 1), _FakeCFTime(2000, 1, 4)],
+        dtype=object,
+    )
+    lats = np.array([10.0, 20.0])
+    ds = xr.Dataset(
+        {
+            "u10": (("time", "lat"), np.array([[1.0, 2.0], [3.0, 4.0]])),
+            "v10": (("time", "lat"), np.array([[-1.0, -2.0], [-3.0, -4.0]])),
+        },
+        coords={"time": times, "lat": lats},
+    )
+    data, spec = from_xarray(ds, target=["u10", "v10"], inputs=["time", "lat"])
+    assert data.y.shape == (4, 2)
+    np.testing.assert_allclose(np.asarray(data.X[:, 0]), [0.0, 0.0, 3.0, 3.0])
+
+    future = xr.Dataset(
+        coords={
+            "time": np.array([_FakeCFTime(2000, 1, 6)], dtype=object),
+            "lat": lats,
+        }
+    )
+    X_future, _ = spec.inputs_for(future)
+    np.testing.assert_allclose(np.asarray(X_future[:, 0]), [5.0, 5.0])
+
+    def predict_fn(x):
+        n = x.shape[0]
+        mean = jnp.concatenate([x[:, 0], -x[:, 0]])
+        return GaussianDistribution(
+            loc=mean, scale=lx.DiagonalLinearOperator(jnp.ones(2 * n))
+        )
+
+    out = spec.predict(predict_fn, future, chunk_size=2)
+    np.testing.assert_allclose(out["u10_mean"].values, [[5.0, 5.0]])
+    np.testing.assert_allclose(out["v10_mean"].values, [[-5.0, -5.0]])
