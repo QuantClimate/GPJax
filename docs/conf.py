@@ -153,11 +153,14 @@ nb_execution_mode = "cache"
 # Separate the cache directories so the two modes can never overwrite one
 # another (locally or in CI).
 _smoke_render = os.environ.get("GPJAX_DOCS_CI") == "1"
-nb_execution_cache_path = os.path.join(
+_default_cache_path = os.path.join(
     os.path.dirname(__file__),
     "_build",
     ".jupyter_cache_ci" if _smoke_render else ".jupyter_cache",
 )
+# Allow local developers and worktrees to share one execution cache via
+# GPJAX_JUPYTER_CACHE without changing CI's path under docs/_build/.
+nb_execution_cache_path = os.environ.get("GPJAX_JUPYTER_CACHE", _default_cache_path)
 nb_execution_timeout = 1800  # heavy MCMC / sparse-GP notebooks
 nb_merge_streams = True
 # Put the traceback in the warning. Without it a failed notebook logs exactly
@@ -187,6 +190,18 @@ nb_execution_show_tb = True
 # validates the examples). Suppressed on every path; predates the v1.0 stack but
 # first surfaced when this workflow ran cold post-Sphinx-migration.
 suppress_warnings = ["codeautolink.match_block"]
+
+if os.environ.get("GPJAX_DOCS_NO_EXEC") == "1":
+    nb_execution_mode = "off"
+    # Without executing notebooks, glued outputs and output-backed `{numref}`
+    # figure labels do not exist, and unexecuted IPython magic lines in code
+    # cells trigger codeautolink's parser warning. Keep all other warnings
+    # (broken links, bad cross-references, malformed directives) fatal.
+    suppress_warnings = suppress_warnings + [
+        "mystnb.glue",
+        "ref.numref",
+        "codeautolink.parse_block",
+    ]
 
 if os.environ.get("GPJAX_DOCS_RESILIENT") == "1":
     suppress_warnings = suppress_warnings + [
