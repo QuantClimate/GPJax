@@ -154,6 +154,9 @@ dev = [
   "xarray>=2024.1",
   # Lazy, Dask-backed grids in `GridSpec.predict`; tests only.
   "dask>=2024.1",
+  # Repeated from the `docs` extra because CI syncs without extras and the
+  # `gpjax.plotting` tests must still run.
+  "matplotlib>=3.7.1",
   # Workflow security audit (`poe lint-actions`, .github/workflows/zizmor.yml).
   # Pinned through uv.lock rather than `uvx zizmor@latest` so a new release
   # cannot turn every open PR red without a commit.

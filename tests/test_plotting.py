@@ -1,4 +1,5 @@
 import sys
+import types
 
 import pytest
 
@@ -12,6 +13,26 @@ def test_use_style_applies_ledger_style_when_qc_core_is_installed() -> None:
     with mpl.rc_context():
         assert plotting.use_style() == "ledger"
         assert mpl.rcParams["figure.facecolor"] == "#faf9f7"
+        assert mpl.rcParams["image.cmap"] == "ledger_seq"
+
+
+def test_use_style_delegates_to_qc_core_when_present(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    called = False
+
+    def fake_use_ledger_style() -> None:
+        nonlocal called
+        called = True
+
+    fake_plotting = types.SimpleNamespace(use_ledger_style=fake_use_ledger_style)
+    fake_qc_core = types.SimpleNamespace(plotting=fake_plotting)
+    monkeypatch.setitem(sys.modules, "qc_core", fake_qc_core)
+    monkeypatch.setitem(sys.modules, "qc_core.plotting", fake_plotting)
+
+    with mpl.rc_context():
+        assert plotting.use_style() == "ledger"
+        assert called is True
         assert mpl.rcParams["image.cmap"] == "ledger_seq"
 
 
