@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Calibrated Ledger colourmaps in `gpjax.plotting`.**
+  `gpx.plotting.register_colormaps()` registers `"ledger_seq"`,
+  `"ledger_seq_r"`, `"ledger_div"`, and `"ledger_div_r"` with Matplotlib, and
+  exposes `LEDGER_INK`, `LEDGER_SEQUENTIAL_COLORS`, and
+  `LEDGER_DIVERGING_COLORS`. `gpx.plotting.use_style()` calls
+  `register_colormaps()` automatically and sets `image.cmap` to `"ledger_seq"`.
+
 ## [1.4.0] — 2026-12-19
 
 ### Added

@@ -2,7 +2,7 @@
 
 ## Communication
 
-When responding locally or writing documents, always use ASD-STE100 Simplified Technical English unless otherwise instructed.
+When responding locally or writing technical documents (reference docs, ADRs, PR reviews), use ASD-STE100 Simplified Technical English unless otherwise instructed. Example notebooks in `docs/examples/` follow the tutorial prose standards in `CODING_STANDARDS.md` (`## Examples`).
 
 ## What is GPJax?
 
@@ -16,24 +16,14 @@ Core GP primitives live in `gpjax/`, with modules such as `kernels/`, `mean_func
 The `skgp/` folder holds skgp, a second package: scikit-learn-style Gaussian process models built on GPJax. skgp and GPJax make a uv workspace with one `uv.lock` (`docs/adr/0003-skgp-as-workspace-member.md`). Each package has its own version, PyPI listing, docs site and release tag (`v1.3.0` for GPJax, `skgp-v0.1.0` for skgp). When you work in `skgp/`, obey `skgp/AGENTS.md`. GPJax's commands below act on GPJax only; `uv sync` at the root does not install skgp.
 
 ## Build, Test, and Development Commands
-Create the dev environment with `uv venv && uv sync`, then install the pre-commit hooks with `uv run prek install`. All commands must be prefixed with `uv run`:
+Create the dev environment with `uv venv && uv sync`, then install the pre-commit hooks with `uv run prek install`. Prefix every command with `uv run`. See `[tool.poe.tasks]` in `pyproject.toml` or run `uv run poe --help` for the full task list. Core checks:
 
 ```bash
-uv run poe test           # pytest with xdist (8 workers), beartype shape checks, skips `slow`
-uv run poe test-slow      # the same, including tests marked `slow`
-uv run poe lint           # ruff format check + ruff check --fix
-uv run poe typecheck      # ty static type check on gpjax/ (every diagnostic fails)
-uv run poe format         # ruff import sorting + formatting (mutates files)
-uv run poe docstrings     # xdoctest on gpjax/
-uv run poe all-tests      # lint + typecheck + docstrings + bench-check + test (CI gate)
-uv run poe coverage       # pytest with an XML coverage report for CI
-uv run poe docs           # sphinx-build: executes + caches the example notebooks
-uv run poe docs-ci        # smoke render, warnings-as-errors (the CI docs gate)
-uv run poe docs-serve     # build, then serve docs/_build/html at localhost:8000
-uv run poe docs-live      # live-reloading docs server for local authoring
-uv run poe docs-linkcheck # sphinx linkcheck, no notebook execution
-uv run poe docs-clean     # remove built docs (keeps the notebook exec cache)
-uv run poe bench          # run the ASV benchmarks against HEAD
+uv run poe test            # pytest with xdist (8 workers), beartype shape checks, skips `slow`
+uv run poe all-tests       # lint + typecheck + docstrings + bench-check + test (CI gate)
+uv run poe docs-check      # fast Sphinx build without executing notebooks (prose/reference PRs)
+uv run poe docs-ci         # smoke render, warnings-as-errors (executes uncached notebooks; CI docs gate)
+uv run poe docs-check-math # check MathJax rendering across docs/_build/html with Playwright
 ```
 
 Run a single test file or test:
@@ -74,7 +64,10 @@ CI runs the full test suites of GPJax and skgp on every pull request that can af
 ## Examples
 
 Stored in `docs/examples/` as `py:percent` format (jupytext), executed at docs
-build time by MyST-NB (`nb_custom_formats` in `docs/conf.py`). Convert with:
+build time by MyST-NB (`nb_custom_formats` in `docs/conf.py`). Before writing or
+editing an example notebook, read `## Examples` in `CODING_STANDARDS.md`. Set
+`GPJAX_JUPYTER_CACHE` to reuse a shared notebook execution cache across git
+worktrees. Convert with:
 ```bash
 jupytext --to notebook example.py       # .py -> .ipynb
 jupytext --to py:percent example.ipynb  # .ipynb -> .py

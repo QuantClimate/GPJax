@@ -16,4 +16,10 @@ Review applies these rules to GPJax and skgp. Anything a tool checks lives in th
 
 ## Examples
 
-- An example in `docs/examples/` changes in the same pull request as the behaviour it shows.
+- **Changes travel together.** An example in `docs/examples/` changes in the same pull request as the behaviour it shows.
+- **Fold numbers into prose with `myst_nb.glue`.** Compute metrics in code cells, register them with `glue("name", value, display=False)` (with a no-op `ImportError` fallback so downloaded notebooks run outside Sphinx), and reference them inline with `{glue:text}`. Reserve cell output for plots and rich tables rather than stacks of `print()` lines.
+- **Write flowing paragraphs.** Explain ideas in full sentences and introduce domain terms in plain language before naming them. Reserve bullet or numbered lists for parallel taxonomies where each item gives a distinct reason ("why").
+- **Write clean sentences.** Integrate side remarks directly into the sentence structure rather than relying on parentheticals.
+- **Hide boilerplate setup cells.** Tag long data-simulation or plotting-helper cells with `tags=["hide-input"]` so the rendered docs stay uncluttered while the downloaded `.ipynb` stays self-contained.
+- **Use the in-house colourmaps.** Call `gpx.plotting.use_style()` and use the registered Calibrated Ledger colourmaps (`"ledger_seq"`, `"ledger_seq_r"`, `"ledger_div"`) for heatmaps and spatial fields so figures match the stylefile.
+- **Cross-link sibling docs.** Link directly to `sharp_bits.md`, sibling examples, and API reference pages where related concepts first appear.
