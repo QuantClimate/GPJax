@@ -8,27 +8,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- **Calibrated Ledger colourmaps in `gpjax.plotting`.**
-  `gpx.plotting.register_colormaps()` registers `"ledger_seq"`,
-  `"ledger_seq_r"`, `"ledger_div"`, and `"ledger_div_r"` with Matplotlib, and
-  exposes `LEDGER_INK`, `LEDGER_SEQUENTIAL_COLORS`, and
-  `LEDGER_DIVERGING_COLORS`. `gpx.plotting.use_style()` calls
-  `register_colormaps()` automatically and sets `image.cmap` to `"ledger_seq"`.
-
-## [1.4.0] — 2026-12-19
+## [1.5.0] — 2026-12-20
 
 ### Added
 
-- **Multi-variable targets in `gpjax.xarray`**. `from_xarray` now accepts a
-  sequence of target variable names on the same grid (for example,
+- **`cftime` calendar support in `gpjax.xarray`**
+  ([#883](https://github.com/QuantClimate/GPJax/pull/883)). `from_xarray`,
+  `GridSpec.inputs_for`, and `GridSpec.predict` (both eager NumPy and lazy Dask
+  grids) now accept non-standard climate calendars such as `noleap` and
+  `360_day` (including dates past year 2262) without adding `cftime` as a
+  dependency. Timestamps encode to float days since the earliest training
+  timestamp, and calendar or datetime-type mismatches raise clear errors.
+- **Multi-variable targets in `gpjax.xarray`**
+  ([#884](https://github.com/QuantClimate/GPJax/pull/884)). `from_xarray` now
+  accepts a sequence of target variable names on the same grid (for example,
   `target=["u10", "v10"]`), producing a multi-output `Dataset` with `y` of shape
   `(N, P)`. `GridSpec` stores `targets`, `targets_attrs`, and `num_outputs`
   while keeping `target` and `target_attrs` for single-target specs.
   `GridSpec.to_xarray` (moments and joint samples) and `GridSpec.predict` (eager
   NumPy and lazy Dask grids) map GPJax's blocked-order `(P * M,)` predictive
   distributions back to per-target variables with each target's own attributes.
+- **Calibrated Ledger colourmaps in `gpjax.plotting`**
+  ([#887](https://github.com/QuantClimate/GPJax/pull/887)).
+  `gpx.plotting.register_colormaps()` registers `"ledger_seq"`,
+  `"ledger_seq_r"`, `"ledger_div"`, and `"ledger_div_r"` with Matplotlib, and
+  exposes `LEDGER_INK`, `LEDGER_SEQUENTIAL_COLORS`, and
+  `LEDGER_DIVERGING_COLORS`. `gpx.plotting.use_style()` calls
+  `register_colormaps()` automatically and sets `image.cmap` to `"ledger_seq"`.
+- **Climate and spatial documentation**
+  ([#885](https://github.com/QuantClimate/GPJax/pull/885),
+  [#886](https://github.com/QuantClimate/GPJax/pull/886),
+  [#889](https://github.com/QuantClimate/GPJax/pull/889)). Added the Spatial
+  Extreme Value Modelling notebook (`GEV` and `HeteroscedasticGEV`), the
+  Climate and spatial workflows guide, and updated PyPI discovery keywords and
+  classifiers.
+
+## [1.4.0] — 2026-12-19
+
+### Added
 
 - **`LowerTriangular.from_packed` and `LowerTriangular.identity`**
   ([#839](https://github.com/QuantClimate/GPJax/issues/839)). Construct a
@@ -748,6 +765,7 @@ instructions.
 - Added: `equinox>=0.11`, `paramax>=0.0.5`, `lineax`.
 - Removed: `flax`, `cola-ml`.
 
+[1.5.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.5.0
 [1.4.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.4.0
 [1.3.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.3.0
 [1.2.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.2.0
