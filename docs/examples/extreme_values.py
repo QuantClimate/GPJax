@@ -19,34 +19,26 @@
 #
 # Download this notebook: {nb-download}`extreme_values.ipynb`
 #
-# Climate risk assessment depends on rare events such as heavy rainfall, heatwaves,
+# Climate risk assessment utilises rare events such as heavy rainfall, heatwaves,
 # and coastal storm surges. Standard Gaussian likelihoods model typical fluctuations
-# around a mean, not the upper tail of annual maxima. To model block maxima across a
-# region, we replace the Gaussian likelihood with the Generalised Extreme Value (GEV)
-# distribution and let a Gaussian process (GP) model how its parameters vary in space.
+# around a mean rather than the largest values recorded in a year or season. To model
+# these extremes across a region, we replace the Gaussian likelihood with the
+# Generalised Extreme Value distribution and let a Gaussian process model how its
+# parameters vary in space. This follows the same idea as our
+# [heteroscedastic regression example](heteroscedastic_inference.py), where latent
+# Gaussian processes drive the parameters of a likelihood.
 #
-# In this notebook we
-#
-# 1. introduce block maxima, the GEV distribution, return levels, and return periods,
-# 2. flatten a gridded 25-year rainfall dataset with
-#    [`gpjax.xarray`](../reference/xarray.md)
-#    ([`from_xarray`](#gpjax.xarray.from_xarray) and
-#    [`Standardise`](#gpjax.xarray.Standardise)),
-# 3. fit a spatial GP with [`GEV`](#gpjax.likelihoods.GEV) using variational
-#    inference and Gumbel moment starting values,
-# 4. compute 10-year and 100-year return-level maps with 90% credible intervals and
-#    place them onto labelled xarray grids with
-#    [`GridSpec.scatter`](#gpjax.xarray.GridSpec.scatter),
-# 5. compute exceedance return periods and annual exceedance probabilities for a
-#    flood hazard threshold with
-#    [`return_period_samples`](#gpjax.likelihoods.GEV.return_period_samples), and
-# 6. extend the model to [`HeteroscedasticGEV`](#gpjax.likelihoods.HeteroscedasticGEV)
-#    so that both the GEV location and the GEV scale vary in space.
-#
-# For the xarray workflow on Gaussian fields, see
-# [Working with Gridded Data](xarray_workflow.py). For Gaussian models with
-# input-dependent noise, see [Heteroscedastic Inference](heteroscedastic_inference.py).
-# This notebook needs the optional xarray extra: `pip install "gpjax[xarray]"`.
+# In this notebook, we introduce the Generalised Extreme Value distribution, return
+# levels, and return periods, then flatten a gridded 25-year rainfall dataset with
+# [`gpjax.xarray`](../reference/xarray.md). We fit a spatial Gaussian process with
+# [`GEV`](#gpjax.likelihoods.GEV), map 10-year and 100-year return levels with 90%
+# credible intervals onto labelled xarray grids via
+# [`GridSpec.scatter`](#gpjax.xarray.GridSpec.scatter), and compute exceedance return
+# periods for a flood hazard threshold with
+# [`return_period_samples`](#gpjax.likelihoods.GEV.return_period_samples). Finally, we
+# extend the model to [`HeteroscedasticGEV`](#gpjax.likelihoods.HeteroscedasticGEV) so
+# that both the location and scale vary in space. This notebook needs the optional
+# xarray extra, installed with `pip install "gpjax[xarray]"`.
 
 # %% tags=["remove-cell"]
 import logging
@@ -68,12 +60,23 @@ import jax.numpy as jnp
 import jax.random as jr
 from jaxtyping import install_import_hook
 import matplotlib as mpl
-from matplotlib.colors import LogNorm
+from matplotlib.colors import (
+    LinearSegmentedColormap,
+    LogNorm,
+)
 import matplotlib.pyplot as plt
 import numpy as np
 import optax as ox
 import paramax
 import xarray as xr
+
+try:
+    from myst_nb import glue
+except ImportError:  # notebook downloaded and run outside the docs build
+
+    def glue(*args, **kwargs):
+        """No-op stand-in: gluing only matters when Sphinx renders this page."""
+
 
 config.update("jax_enable_x64", True)
 
@@ -94,15 +97,31 @@ key = jr.key(42)
 gpx.plotting.use_style()
 cols = mpl.rcParams["axes.prop_cycle"].by_key()["color"]
 
+# Cohesive sequential and diverging colourmaps built from the Calibrated Ledger
+# palette: paper (#faf9f7), oxblood wash (#f4e7e4), oxblood (#8a332e / #5f231f),
+# ink (#2a2320), and ledger blue (#2a72c9).
+LEDGER_INK = "#2a2320"
+LEDGER_SEQ = LinearSegmentedColormap.from_list(
+    "ledger_seq",
+    ["#faf9f7", "#f4e7e4", "#cf918b", "#8a332e", "#5f231f", "#2a2320"],
+)
+LEDGER_DIV = LinearSegmentedColormap.from_list(
+    "ledger_div",
+    ["#19477d", "#2a72c9", "#9ec1ea", "#faf9f7", "#d49a94", "#8a332e", "#5f231f"],
+)
+
 # %% [markdown]
 # ## Block maxima and the GEV distribution
 #
-# A block maximum is the largest value in a fixed period, for example the highest
-# 1-day rainfall total in each calendar year (Rx1day). By the Fisher-Tippett-Gnedenko
-# theorem, the distribution of block maxima converges to the Generalised Extreme Value
-# family [`GeneralisedExtremeValue`](#gpjax.distributions.GeneralisedExtremeValue)
-# with location $\mu \in \mathbb{R}$, scale $\sigma > 0$, and shape $\xi \in \mathbb{R}$.
-# Its cumulative distribution function is
+# A block maximum is the largest value recorded in a fixed time window, such as the
+# wettest single day in each calendar year. Extreme value theory shows that, just as
+# averages of many observations converge to a Gaussian distribution under the central
+# limit theorem, the maximum of a large block of observations converges to the
+# Generalised Extreme Value family, implemented in
+# [`GeneralisedExtremeValue`](#gpjax.distributions.GeneralisedExtremeValue). The GEV
+# distribution has three parameters: a location $\mu \in \mathbb{R}$, a positive scale
+# $\sigma > 0$, and a shape $\xi \in \mathbb{R}$. Its cumulative distribution function
+# is
 #
 # $$
 # G(y; \mu, \sigma, \xi) = \exp\!\left\{
@@ -114,70 +133,76 @@ cols = mpl.rcParams["axes.prop_cycle"].by_key()["color"]
 # {eq}`eq-extreme-values-gev-cdf` becomes the Gumbel distribution,
 # $G(y; \mu, \sigma, 0) = \exp\{-\exp(-(y - \mu)/\sigma)\}$.
 #
-# GPJax uses the climate science sign convention for the shape parameter $\xi$:
+# GPJax uses the climate science sign convention for the shape parameter $\xi$, which
+# controls the behaviour of the upper tail:
 #
-# - $\xi > 0$ (Fréchet): heavy upper tail, common for daily rainfall extremes.
-# - $\xi = 0$ (Gumbel): exponential upper tail.
-# - $\xi < 0$ (Weibull): finite upper end point at $\mu - \sigma / \xi$, common for
-#   maximum temperatures.
+# - **$\xi > 0$, Fréchet regime:** a heavy upper tail with no finite upper bound. Daily
+#   rainfall extremes often fall here because intense convective storms and atmospheric
+#   rivers can release far more precipitation than a typical wet year, so tail risk
+#   grows steeply with return period.
+# - **$\xi = 0$, Gumbel regime:** an exponential upper tail with no hard cap, where
+#   extreme values grow logarithmically with return period. Moderate wind gusts and many
+#   mid-latitude river flows sit close to this boundary.
+# - **$\xi < 0$, Weibull regime:** a bounded upper tail with a finite upper end point at
+#   $\mu - \sigma / \xi$. Maximum air temperatures often fall here because solar
+#   radiation and land-surface energy budgets place a physical ceiling on how hot a
+#   location can become.
 #
-# Engineers and hydrologists summarise extreme risk with two quantities:
-#
-# - The **$T$-year return level** $z_T$ is the threshold that an annual maximum exceeds
-#   with probability $1 / T$ in any given year. Setting $G(z_T; \mu, \sigma, \xi) = 1 - 1/T$
-#   gives
+# Practitioners summarise extreme risk with two related quantities. The **$T$-year
+# return level** $z_T$ is the threshold that an annual maximum exceeds with probability
+# $1 / T$ in any given year. Setting $G(z_T; \mu, \sigma, \xi) = 1 - 1/T$ gives
 #
 # $$
 # z_T = \mu - \frac{\sigma}{\xi}
 # \left\{1 - \left[-\log\!\left(1 - \frac{1}{T}\right)\right]^{-\xi}\right\}
-# \qquad (\xi \neq 0),
+# \qquad \text{for } \xi \neq 0,
 # $$ (eq-extreme-values-return-level)
 #
-#   with the Gumbel limit $z_T = \mu - \sigma \log[-\log(1 - 1/T)]$. GPJax computes
-#   this directly in [`gev_return_level`](#gpjax.distributions.gev_return_level).
-# - The **return period** $T(z)$ of a fixed hazard threshold $z$ is the inverse of the
-#   annual exceedance probability,
+# with the Gumbel limit $z_T = \mu - \sigma \log[-\log(1 - 1/T)]$. GPJax computes this
+# directly in [`gev_return_level`](#gpjax.distributions.gev_return_level). The inverse
+# quantity is the **return period** $T(z)$ of a fixed hazard threshold $z$, defined as
+# the reciprocal of the annual exceedance probability,
 #
 # $$
 # T(z) = \frac{1}{1 - G(z; \mu, \sigma, \xi)},
 # $$ (eq-extreme-values-return-period)
 #
-#   computed by [`gev_return_period`](#gpjax.distributions.gev_return_period).
+# which is computed by [`gev_return_period`](#gpjax.distributions.gev_return_period).
 #
 # For $\xi \neq 0$, the exact GEV density is zero outside its support, so its log
 # density is $-\infty$. During training, [`GEV`](#gpjax.likelihoods.GEV) and
 # [`HeteroscedasticGEV`](#gpjax.likelihoods.HeteroscedasticGEV) use a smooth support
 # continuation inside `link_function` so that gradients remain finite and point back
-# into the valid support. Predictions, return levels, and return periods always use
-# the exact GEV distribution.
+# into the valid support, while predictions, return levels, and return periods always
+# use the exact GEV distribution. GPJax also keeps constrained parameters such as
+# $\sigma > 0$ and $\xi \in (-0.5, 0.5)$ inside their valid domains during optimisation
+# using bijectors; see the [bijectors section of the sharp bits guide](../sharp_bits.md#bijectors)
+# for details.
 #
 # ## A synthetic regional rainfall extremes field
 #
-# We simulate 25 years (2000-2024) of annual maximum 1-day precipitation (`rx1day`,
-# in mm) over a coastal mountain region. The data are synthetic, so the notebook
-# needs no download and we can compare every inferred map against the true GEV field.
-#
-# The true climate field has three features that appear in real rainfall networks:
-#
-# 1. **Orographic lift and coastal moisture**: the location $\mu(x)$ rises with
-#    elevation and near the western coast.
-# 2. **Spatially varying spread**: the scale $\sigma(x)$ is larger on the wet
-#    windward west and mountains (up to ~16 mm) and smaller on the drier leeward
-#    east (~8 mm).
-# 3. **Heavy upper tail**: a shared shape $\xi = 0.12$.
-#
-# We also remove a $2 \times 3$ block of stations across the eastern mountain ridge
-# to represent an unmonitored upland basin.
+# We simulate 25 years, from 2000 to 2024, of annual maximum daily rainfall in
+# millimetres over a coastal mountain region. The synthetic climate field reproduces
+# three features seen in real rainfall networks. First, moist air pushed upward over
+# coastal mountains cools and condenses, so the GEV location $\mu(x)$ rises with
+# elevation and proximity to the western coast. Second, the year-to-year spread
+# $\sigma(x)$ varies in space, reaching roughly 16 mm on the wet windward western
+# slopes and mountains and dropping to roughly 8 mm on the drier eastern plains.
+# Third, every site shares a positive Fréchet shape parameter $\xi = 0.12$, meaning
+# the distribution has a heavy upper tail across the entire region so unusually intense
+# storms remain plausible even where typical annual maxima are modest. We also mask a
+# $2 \times 3$ block of stations across the eastern mountain ridge to represent an
+# unmonitored upland basin.
 
 
-# %%
+# %% tags=["hide-input"]
 def elevation_at(lat, lon):
     """Coastal mountain ridge, in metres."""
     return 1800.0 * np.exp(-(((lon - 6.0) / 2.8) ** 2) - ((lat - 46.5) / 2.4) ** 2)
 
 
 def true_location_at(lat, lon, elevation):
-    """True GEV location mu (mm): coastal moisture, orographic lift, and wave."""
+    """True GEV location mu in mm from coastal moisture, terrain lift, and a wave."""
     coastal = 10.0 * np.exp(-(lon - 2.0) / 5.5)
     wave = 4.0 * np.sin((lon - 2.0) / 2.5) * np.cos((lat - 42.0) / 2.5)
     return 36.0 + coastal + 0.012 * elevation + wave
@@ -213,49 +238,49 @@ coarse = make_climate_grid(np.linspace(42.0, 50.0, 7), np.linspace(2.0, 14.0, 9)
 years = np.arange(2000, 2025)
 
 key, sim_key = jr.split(key)
-rx1day_draws = GeneralisedExtremeValue(
+rainfall_draws = GeneralisedExtremeValue(
     loc=jnp.asarray(coarse["true_mu"].values),
     scale=jnp.asarray(coarse["true_sigma"].values),
     concentration=TRUE_SHAPE,
 ).sample(sim_key, sample_shape=(len(years),))
 
 observed = coarse[["elevation"]].copy(deep=True)
-observed["rx1day"] = (
+observed["max_rainfall"] = (
     ("year", "lat", "lon"),
-    np.array(rx1day_draws),
-    {"units": "mm", "long_name": "Annual maximum 1-day precipitation"},
+    np.array(rainfall_draws),
+    {"units": "mm", "long_name": "Annual maximum daily rainfall"},
 )
 observed = observed.assign_coords(year=years)
 
 # Mask an unmonitored upland basin across all years.
 gap_lat = slice(3, 5)
 gap_lon = slice(4, 7)
-observed["rx1day"][:, gap_lat, gap_lon] = np.nan
+observed["max_rainfall"][:, gap_lat, gap_lon] = np.nan
 
 # %% [markdown]
 # We plot the terrain together with the 25-year sample mean and sample standard
-# deviation at the observed stations ({numref}`fig-extreme-values-observed-data`).
-# Notice that both the typical annual maximum and its year-to-year spread are largest
-# over the wet western slopes and ridge.
+# deviation at the observed stations in {numref}`fig-extreme-values-observed-data`.
+# Both the typical annual maximum and its year-to-year spread are largest over the wet
+# western slopes and mountain ridge.
 
-# %% mystnb={"figure": {"caption": "Synthetic regional precipitation network: terrain elevation (left), 25-year sample mean of annual maximum daily rainfall (centre), and 25-year sample standard deviation (right). White cells mark the unmonitored upland gap.", "name": "fig-extreme-values-observed-data"}}
+# %% mystnb={"figure": {"caption": "Synthetic regional precipitation network: terrain elevation (left), 25-year sample mean of annual maximum daily rainfall (centre), and 25-year sample standard deviation (right). Blank cells mark the unmonitored upland gap.", "name": "fig-extreme-values-observed-data"}}
 fig, (ax_elev, ax_mean, ax_std) = plt.subplots(1, 3, figsize=(15, 4), sharey=True)
 
 coarse["elevation"].plot(
-    ax=ax_elev, cmap="terrain", cbar_kwargs={"label": "Elevation [m]"}
+    ax=ax_elev, cmap=LEDGER_SEQ, cbar_kwargs={"label": "Elevation [m]"}
 )
 ax_elev.set_title("Terrain elevation")
 
-observed["rx1day"].mean("year").plot(
-    ax=ax_mean, cmap="YlGnBu", cbar_kwargs={"label": "Sample mean [mm]"}
+observed["max_rainfall"].mean("year").plot(
+    ax=ax_mean, cmap=LEDGER_SEQ, cbar_kwargs={"label": "Sample mean [mm]"}
 )
-ax_mean.set_title("Observed 25-year mean Rx1day")
+ax_mean.set_title("Observed 25-year mean maximum")
 ax_mean.set_ylabel("")
 
-observed["rx1day"].std("year").plot(
-    ax=ax_std, cmap="magma_r", cbar_kwargs={"label": "Sample std [mm]"}
+observed["max_rainfall"].std("year").plot(
+    ax=ax_std, cmap=LEDGER_SEQ, cbar_kwargs={"label": "Sample std [mm]"}
 )
-ax_std.set_title("Observed 25-year std Rx1day")
+ax_std.set_title("Observed 25-year std of maxima")
 ax_std.set_ylabel("")
 
 plt.show()
@@ -264,39 +289,35 @@ plt.show()
 # ## From labelled xarray data to a `Dataset`
 #
 # [`from_xarray`](#gpjax.xarray.from_xarray) flattens the `(year, lat, lon)` target
-# variable into a GPJax [`Dataset`](#gpjax.dataset.Dataset). Because `elevation`
-# depends only on `(lat, lon)`, `from_xarray` broadcasts it across all 25 years
-# automatically and drops the NaN cells in the unmonitored basin.
-#
-# Latitude and longitude span degrees while elevation spans hundreds of metres.
-# [`Standardise`](#gpjax.xarray.Standardise) scales every input to zero mean and unit
-# standard deviation on the training cells, and the returned `GridSpec` applies the
-# exact same scaling to any new prediction grid.
+# variable into a GPJax [`Dataset`](#gpjax.dataset.Dataset); see
+# [Working with Gridded Data](xarray_workflow.py) for a full walkthrough of this bridge.
+# Because `elevation` depends only on latitude and longitude, `from_xarray` broadcasts
+# it across all 25 years automatically and drops the NaN cells in the unmonitored
+# basin. Latitude and longitude span degrees while elevation spans hundreds of metres,
+# so [`Standardise`](#gpjax.xarray.Standardise) scales every input to zero mean and
+# unit standard deviation on the training cells, and the returned `GridSpec` applies
+# the same scaling to any new prediction grid.
 
 # %%
 data, spec = from_xarray(
     observed,
-    target="rx1day",
+    target="max_rainfall",
     inputs=["lat", "lon", "elevation"],
     transforms=[Standardise()],
 )
-print(data)
-print(spec)
 
 # %% [markdown]
-# Because each observed station has 25 annual maxima, `data.X` repeats the 57 unique
+# Each observed station has 25 annual maxima, so `data.X` repeats the 57 unique
 # station coordinates 25 times. We extract the unique station inputs with
 # [`GridSpec.inputs_for`](#gpjax.xarray.GridSpec.inputs_for) and take every second
 # station as our fixed set of inducing inputs $Z$.
 
 # %%
-station_mask = np.isfinite(observed["rx1day"].isel(year=0).values)
+station_mask = np.isfinite(observed["max_rainfall"].isel(year=0).values)
 station_inputs, _ = spec.inputs_for(observed[["elevation"]].where(station_mask))
 n_stations = station_inputs.shape[0]
 station_index = jnp.tile(jnp.arange(n_stations), len(years))
 inducing_inputs = station_inputs[::2]
-
-print(f"Observed stations: {n_stations}, inducing inputs: {inducing_inputs.shape[0]}")
 
 # %% [markdown]
 # ## Spatial GP with a constant-scale `GEV` likelihood
@@ -313,33 +334,26 @@ print(f"Observed stations: {n_stations}, inducing inputs: {inducing_inputs.shape
 # where the GP models the spatial location $\mu(x) = f(x)$, while the scale $\sigma$
 # and shape $\xi$ are shared across the region.
 #
-# Two initialisation choices make variational GEV optimisation converge reliably:
-#
-# 1. **Gumbel moment starting values.** In the heavy tail of the GEV, gradients are
-#    small when the initial location is far from the data. We compute the Gumbel
-#    method-of-moments estimates
+# Two initialisation choices make variational GEV optimisation converge reliably.
+# First, gradients in the heavy tail of the GEV are small when the initial location is
+# far from the data, so we start from the Gumbel method-of-moments estimates
 #
 # $$
 # \sigma_0 = \frac{s\sqrt{6}}{\pi}, \qquad \mu_0 = \bar{y} - 0.5772\,\sigma_0,
 # $$ (eq-extreme-values-gumbel-start)
 #
-#    where $\bar{y}$ and $s$ are the sample mean and standard deviation of the training
-#    observations, and place a `Constant(mu0)` mean function on the prior.
-# 2. **Whitened variational family with fixed inducing inputs.**
-#    [`WhitenedVariationalGaussian`](#gpjax.variational_families.WhitenedVariationalGaussian)
-#    starts its latent mean directly at the prior mean function $\mu_0$ (unlike an
-#    unwhitened family, which starts near zero). Marking `inducing_inputs` as
-#    non-trainable with `paramax.non_trainable` prevents inducing points from drifting
-#    during Adam updates.
-#
-# We use an anisotropic Matérn-3/2 kernel with one lengthscale per standardised input
-# (`lat`, `lon`, `elevation`), and maximise the variational
-# [`elbo`](#gpjax.objectives.elbo) with Adam.
+# where $\bar{y}$ and $s$ are the sample mean and standard deviation of the training
+# observations, and place a `Constant(mu0)` mean function on the prior. Second, we use
+# [`WhitenedVariationalGaussian`](#gpjax.variational_families.WhitenedVariationalGaussian)
+# because it starts its latent mean directly at the prior mean function $\mu_0$ rather
+# than near zero, and we freeze `inducing_inputs` with `paramax.non_trainable` so the
+# inducing points do not drift during Adam updates. We pair this with an anisotropic
+# Matérn-3/2 kernel that assigns one lengthscale to each standardised input and
+# maximise the variational [`elbo`](#gpjax.objectives.elbo) with Adam.
 
 # %%
 sigma0 = float(jnp.std(data.y)) * np.sqrt(6.0) / np.pi
 mu0 = float(jnp.mean(data.y)) - 0.5772 * sigma0
-print(f"Gumbel moment start: mu0 = {mu0:.2f} mm, sigma0 = {sigma0:.2f} mm")
 
 prior_gev = gpx.gps.Prior(
     mean_function=gpx.mean_functions.Constant(jnp.array(mu0)),
@@ -366,11 +380,21 @@ q_gev_fit, history_gev = gpx.fit(
 )
 
 likelihood_gev = q_gev_fit.model.likelihood
-print(f"Final ELBO:     {float(-history_gev[-1]):.1f}")
-print(f"Fitted scale:   {float(val(likelihood_gev.scale)):.2f} mm")
-print(f"Fitted shape:   {float(val(likelihood_gev.shape)):.3f} (truth: {TRUE_SHAPE})")
+
+glue("gev-mu0", f"{mu0:.2f}", display=False)
+glue("gev-sigma0", f"{sigma0:.2f}", display=False)
+glue("gev-elbo", f"{float(-history_gev[-1]):.1f}", display=False)
+glue("gev-scale", f"{float(val(likelihood_gev.scale)):.2f}", display=False)
+glue("gev-shape", f"{float(val(likelihood_gev.shape)):.3f}", display=False)
+glue("gev-true-shape", f"{TRUE_SHAPE:.2f}", display=False)
 
 # %% [markdown]
+# Starting from the Gumbel moment estimates $\mu_0 =$ {glue:text}`gev-mu0` mm and
+# $\sigma_0 =$ {glue:text}`gev-sigma0` mm, the constant-scale model reaches
+# an ELBO of {glue:text}`gev-elbo` with a fitted regional scale of
+# {glue:text}`gev-scale` mm and a fitted shape of {glue:text}`gev-shape`, close to the
+# true value of {glue:text}`gev-true-shape`.
+#
 # ## Posterior return-level maps on a fine grid
 #
 # To map extreme rainfall across the whole region, including the unmonitored upland
@@ -379,8 +403,8 @@ print(f"Fitted shape:   {float(val(likelihood_gev.shape)):.3f} (truth: {TRUE_SHA
 # standardisation constants learned during training and returns `fine_spec`.
 #
 # Passing the dense latent posterior to
-# [`return_level_samples`](#gpjax.likelihoods.GEV.return_level_samples) draws joint
-# spatial samples of the 10-year and 100-year return levels, of shape
+# [`return_level_samples`](#gpjax.likelihoods.GEV.return_level_samples), we can draw
+# joint spatial samples of the 10-year and 100-year return levels with shape
 # `(num_samples, 2, N_fine)`. [`GridSpec.scatter`](#gpjax.xarray.GridSpec.scatter)
 # places those samples directly onto a labelled `xarray.DataArray` over
 # `("sample", "return_period", "lat", "lon")`. Taking quantiles along `"sample"`
@@ -430,18 +454,22 @@ rl100_gev_width = rl_gev_quantiles.sel(
 
 mu_rmse_gev = float(np.sqrt(((mu_gev_grid - fine["true_mu"]) ** 2).mean()))
 rl100_rmse_gev = float(np.sqrt(((rl100_gev_median - true_rl100) ** 2).mean()))
-print(f"Constant-scale GEV location RMSE:   {mu_rmse_gev:.2f} mm")
-print(f"Constant-scale GEV 100-yr RL RMSE:  {rl100_rmse_gev:.2f} mm")
-print(f"Mean 90% CI width (100-yr RL):      {float(rl100_gev_width.mean()):.1f} mm")
+
+glue("gev-mu-rmse", f"{mu_rmse_gev:.2f}", display=False)
+glue("gev-rl100-rmse", f"{rl100_rmse_gev:.2f}", display=False)
+glue("gev-ci-width", f"{float(rl100_gev_width.mean()):.1f}", display=False)
 
 # %% [markdown]
-# We plot the 10-year and 100-year return-level maps together with the error in the
-# 100-year return level against the true field
-# ({numref}`fig-extreme-values-gev-return-levels`). The dashed box marks the
+# On the fine grid, the constant-scale model achieves a location RMSE of
+# {glue:text}`gev-mu-rmse` mm, but its 100-year return-level RMSE is
+# {glue:text}`gev-rl100-rmse` mm and its mean 90% credible interval width is only
+# {glue:text}`gev-ci-width` mm. We plot the 10-year and 100-year return-level maps
+# alongside the error in the 100-year return level in
+# {numref}`fig-extreme-values-gev-return-levels`, with a dashed box marking the
 # unmonitored upland gap.
 
 
-# %%
+# %% tags=["hide-input"]
 def add_gap_box(ax):
     """Outline the unmonitored upland basin on a lat-lon map."""
     lon_min = float(observed.lon[gap_lon.start])
@@ -456,7 +484,7 @@ def add_gap_box(ax):
             fill=False,
             linestyle="--",
             linewidth=1.5,
-            edgecolor="black",
+            edgecolor=LEDGER_INK,
         )
     )
 
@@ -468,19 +496,19 @@ error_lim = 35.0
 fig, (ax10, ax100, ax_err) = plt.subplots(1, 3, figsize=(15, 4), sharey=True)
 
 rl10_gev_median.plot(
-    ax=ax10, cmap="YlGnBu", cbar_kwargs={"label": "10-yr return level [mm]"}
+    ax=ax10, cmap=LEDGER_SEQ, cbar_kwargs={"label": "10-yr return level [mm]"}
 )
-ax10.set_title("10-year return level (median)")
+ax10.set_title("10-year return level median")
 
 rl100_gev_median.plot(
-    ax=ax100, cmap="YlGnBu", cbar_kwargs={"label": "100-yr return level [mm]"}
+    ax=ax100, cmap=LEDGER_SEQ, cbar_kwargs={"label": "100-yr return level [mm]"}
 )
-ax100.set_title("100-year return level (median)")
+ax100.set_title("100-year return level median")
 ax100.set_ylabel("")
 
 (rl100_gev_median - true_rl100).plot(
     ax=ax_err,
-    cmap="RdBu_r",
+    cmap=LEDGER_DIV,
     vmin=-error_lim,
     vmax=error_lim,
     cbar_kwargs={"label": "Median minus truth [mm]"},
@@ -495,26 +523,27 @@ plt.show()
 
 # %% [markdown]
 # The right panel of {numref}`fig-extreme-values-gev-return-levels` reveals a clear
-# west-east bias. The constant-scale GEV fits a single regional scale near 10 mm, so
-# it underestimates the 100-year return level on the stormy western slopes (blue) and
-# overestimates it on the calmer eastern plains (red). In addition, the 90% credible
-# interval is narrow because the constant scale is a point estimate without spatial
-# uncertainty. Before we fix this with `HeteroscedasticGEV`, we first show how to
-# query exceedance return periods for a fixed hazard threshold.
+# west-east bias. The constant-scale GEV fits a single regional scale near
+# {glue:text}`gev-scale` mm, so it underestimates the 100-year return level on the
+# stormy western slopes, shown in blue, and overestimates it on the calmer eastern
+# plains, shown in dark red. In addition, the 90% credible interval is narrow because
+# the constant scale is a point estimate without spatial uncertainty. Before we fix
+# this with `HeteroscedasticGEV`, we first show how to query exceedance return periods
+# for a fixed hazard threshold.
 #
 # ## Exceedance return periods for a hazard threshold
 #
-# Infrastructure planners often ask the inverse question: how often does daily
-# rainfall exceed a fixed design threshold, such as $z = 100\text{ mm}$?
-# [`return_period_samples`](#gpjax.likelihoods.GEV.return_period_samples) draws
-# posterior samples of $T(z)$ at every grid cell. Taking `1.0 / samples` gives
-# posterior samples of the annual exceedance probability $P(Y > z)$.
+# It can often be just as helpful, if not more so, to ask the inverse question: how
+# often does daily rainfall exceed a fixed design threshold, such as
+# $z = 100\text{ mm}$? [`return_period_samples`](#gpjax.likelihoods.GEV.return_period_samples)
+# draws posterior samples of $T(z)$ at every grid cell, and taking `1.0 / samples`
+# gives posterior samples of the annual exceedance probability $P(Y > z)$.
 #
-# When the shape $\xi$ is negative (a bounded upper tail), a threshold above the
-# upper end point $\mu - \sigma / \xi$ produces `inf` return-period samples. Keep
-# those samples: `jnp.mean(jnp.isinf(samples), axis=0)` gives the posterior
-# probability that the threshold is impossible, and `1.0 / samples` turns `inf` into
-# exact zeros.
+# When the shape $\xi$ is negative, the distribution has a bounded upper tail, so a
+# threshold above the upper end point $\mu - \sigma / \xi$ produces `inf`
+# return-period samples. Keep those samples rather than filtering them out:
+# `jnp.mean(jnp.isinf(samples), axis=0)` gives the posterior probability that the
+# threshold is impossible, and `1.0 / samples` turns `inf` into exact zeros.
 
 # %% mystnb={"figure": {"caption": "Posterior median return period (left, logarithmic scale) and median annual exceedance probability (right) for a 100 mm daily rainfall threshold under the constant-scale GEV model.", "name": "fig-extreme-values-return-periods"}}
 hazard_threshold = 100.0
@@ -538,22 +567,16 @@ true_rp = gev_return_period(
     TRUE_SHAPE,
 )
 
-print(
-    f"Median return period of {hazard_threshold:.0f} mm: "
-    f"{float(rp_gev_median.min()):.1f} yr (wettest cell) to "
-    f"{float(rp_gev_median.max()):.1f} yr (driest cell)"
-)
-print(
-    f"True return period of {hazard_threshold:.0f} mm:   "
-    f"{float(true_rp.min()):.1f} yr (wettest cell) to "
-    f"{float(true_rp.max()):.1f} yr (driest cell)"
-)
+glue("gev-rp-min", f"{float(rp_gev_median.min()):.1f}", display=False)
+glue("gev-rp-max", f"{float(rp_gev_median.max()):.1f}", display=False)
+glue("true-rp-min", f"{float(true_rp.min()):.1f}", display=False)
+glue("true-rp-max", f"{float(true_rp.max()):.1f}", display=False)
 
 fig, (ax_rp, ax_prob) = plt.subplots(1, 2, figsize=(11, 4), sharey=True)
 
 rp_gev_median.plot(
     ax=ax_rp,
-    cmap="viridis_r",
+    cmap=LEDGER_SEQ.reversed(),
     norm=LogNorm(
         vmin=max(2.0, float(rp_gev_median.min())),
         vmax=float(rp_gev_median.max()),
@@ -565,7 +588,7 @@ add_gap_box(ax_rp)
 
 exceedance_prob_pct.plot(
     ax=ax_prob,
-    cmap="YlOrRd",
+    cmap=LEDGER_SEQ,
     cbar_kwargs={"label": "Annual exceedance prob. [%]"},
 )
 ax_prob.set_title(f"Annual probability of exceeding {hazard_threshold:.0f} mm")
@@ -575,12 +598,26 @@ add_gap_box(ax_prob)
 plt.show()
 
 # %% [markdown]
+# Under the constant-scale model, the median return period of a 100 mm storm ranges
+# from {glue:text}`gev-rp-min` years at the wettest cell to {glue:text}`gev-rp-max`
+# years at the driest cell, compared with the true range of {glue:text}`true-rp-min`
+# to {glue:text}`true-rp-max` years. Because the shared scale compresses the contrast
+# between the wet coast and the dry interior, the model understates flood frequency in
+# the west and overstates it in the east.
+#
 # ## Spatially varying scale with `HeteroscedasticGEV`
 #
-# To remove the west-east scale bias seen in
-# {numref}`fig-extreme-values-gev-return-levels`, we allow the GEV scale to vary in
-# space with [`HeteroscedasticGEV`](#gpjax.likelihoods.HeteroscedasticGEV). Two
-# independent latent GPs control the location and log-scale while sharing one shape
+# In the return-level formula {eq}`eq-extreme-values-return-level`, the 100-year
+# return level equals the location $\mu$ plus a large multiple of the scale $\sigma$,
+# nearly $6\sigma$ when $\xi = 0.12$. A constant-scale model must compromise between
+# the high storm variability on the western slopes and the lower variability on the
+# eastern plains, which pulls extreme predictions down in the west and pushes them up
+# in the east. Allowing the scale to vary across space with
+# [`HeteroscedasticGEV`](#gpjax.likelihoods.HeteroscedasticGEV) removes this bias
+# because each location can learn its own storm spread, and uncertainty in that spread
+# propagates directly into the tail credible intervals.
+#
+# Two independent latent GPs control the location and log-scale while sharing one shape
 # parameter $\xi$:
 #
 # $$
@@ -593,18 +630,17 @@ plt.show()
 # \end{aligned}
 # $$ (eq-extreme-values-heteroscedastic-model)
 #
-# Note that a spatially varying location and scale require repeated observations at
-# each site (here, 25 annual maxima per station) to be well identified.
+# A spatially varying location and scale require repeated observations at each site to
+# be well identified; here, each station provides 25 annual maxima.
 #
 # GPJax provides [`HeteroscedasticVariationalFamily`](#gpjax.variational_families.HeteroscedasticVariationalFamily)
 # and [`heteroscedastic_elbo`](#gpjax.objectives.heteroscedastic_elbo) as an
 # unwhitened interface. For GEV likelihoods, however, two
 # [`WhitenedVariationalGaussian`](#gpjax.variational_families.WhitenedVariationalGaussian)
 # families are easier to train because both latents start cleanly at their Gumbel
-# moment mean functions ($\mu_0$ and $\log \sigma_0$) with fixed inducing inputs.
-#
+# moment mean functions, $\mu_0$ and $\log \sigma_0$, with fixed inducing inputs.
 # Because all 25 annual maxima at a station share the same latent moments, we evaluate
-# both GPs once on the 57 unique stations (`station_inputs`) and gather each
+# both GPs once on the 57 unique stations in `station_inputs` and gather each
 # observation's moments with `station_index` before calling
 # [`HeteroscedasticGEV.expected_log_likelihood`](#gpjax.likelihoods.HeteroscedasticGEV.expected_log_likelihood).
 # This computes the exact same ELBO while avoiding redundant GP evaluations over
@@ -683,14 +719,17 @@ het_fit, history_het = gpx.fit(
     verbose=False,
 )
 
-print(f"Constant-scale ELBO:       {float(-history_gev[-1]):.1f}")
-print(f"Heteroscedastic GEV ELBO:  {float(-history_het[-1]):.1f}")
-print(
-    f"Fitted shape:              {float(val(het_fit.likelihood.shape)):.3f} "
-    f"(truth: {TRUE_SHAPE})"
-)
+elbo_gain = float(-history_het[-1]) - float(-history_gev[-1])
+glue("het-elbo", f"{float(-history_het[-1]):.1f}", display=False)
+glue("het-elbo-gain", f"{elbo_gain:+.1f}", display=False)
+glue("het-shape", f"{float(val(het_fit.likelihood.shape)):.3f}", display=False)
 
 # %% [markdown]
+# The heteroscedastic model reaches an ELBO of {glue:text}`het-elbo`, an improvement
+# of {glue:text}`het-elbo-gain` nats over the constant-scale model, with a fitted
+# shape of {glue:text}`het-shape` against the true value of
+# {glue:text}`gev-true-shape`.
+#
 # We now draw joint posterior return-level samples from
 # [`HeteroscedasticGEV.return_level_samples`](#gpjax.likelihoods.HeteroscedasticGEV.return_level_samples).
 # Each draw samples both the latent location $f$ and the latent log-scale $g$, so the
@@ -744,42 +783,35 @@ mu_rmse_het = float(np.sqrt(((mu_het_grid - fine["true_mu"]) ** 2).mean()))
 sigma_rmse_het = float(np.sqrt(((sigma_het_grid - fine["true_sigma"]) ** 2).mean()))
 rl100_rmse_het = float(np.sqrt(((rl100_het_median - true_rl100) ** 2).mean()))
 
-print(
-    f"Location RMSE:   {mu_rmse_gev:.2f} mm (GEV) -> "
-    f"{mu_rmse_het:.2f} mm (HeteroscedasticGEV)"
-)
-print(f"Scale RMSE:      {sigma_rmse_het:.2f} mm (HeteroscedasticGEV)")
-print(
-    f"100-yr RL RMSE:  {rl100_rmse_gev:.2f} mm (GEV) -> "
-    f"{rl100_rmse_het:.2f} mm (HeteroscedasticGEV)"
-)
-print(
-    f"90% CI width:    {float(rl100_gev_width.mean()):.1f} mm (GEV) -> "
-    f"{float(rl100_het_width.mean()):.1f} mm (HeteroscedasticGEV)"
-)
-print(
-    f"100 mm return period (HeteroscedasticGEV): "
-    f"{float(rp_het_median.min()):.1f} yr (wettest cell) to "
-    f"{float(rp_het_median.max()):.1f} yr (driest cell)"
-)
+glue("het-mu-rmse", f"{mu_rmse_het:.2f}", display=False)
+glue("het-sigma-rmse", f"{sigma_rmse_het:.2f}", display=False)
+glue("het-rl100-rmse", f"{rl100_rmse_het:.2f}", display=False)
+glue("het-ci-width", f"{float(rl100_het_width.mean()):.1f}", display=False)
+glue("het-rp-min", f"{float(rp_het_median.min()):.1f}", display=False)
+glue("het-rp-max", f"{float(rp_het_median.max()):.1f}", display=False)
 
 # %% [markdown]
 # Comparing {numref}`fig-extreme-values-heteroscedastic-comparison` against
 # {numref}`fig-extreme-values-gev-return-levels` shows the impact of modelling a
-# spatially varying scale. The inferred scale recovers the west-east gradient, the
-# 100-year return-level error drops sharply across the whole region, and the 90%
-# credible interval widens inside the unmonitored upland gap and over the stormy
-# western slopes.
+# spatially varying scale. The inferred scale recovers the west-east gradient with an
+# RMSE of {glue:text}`het-sigma-rmse` mm, location RMSE drops from
+# {glue:text}`gev-mu-rmse` mm to {glue:text}`het-mu-rmse` mm, and 100-year
+# return-level RMSE falls from {glue:text}`gev-rl100-rmse` mm to
+# {glue:text}`het-rl100-rmse` mm. At the same time, the mean 90% credible interval
+# width increases from {glue:text}`gev-ci-width` mm to {glue:text}`het-ci-width` mm,
+# widening inside the unmonitored upland gap and over the stormy western slopes, and
+# the median return period for a 100 mm storm spans {glue:text}`het-rp-min` to
+# {glue:text}`het-rp-max` years across the region.
 
 # %% mystnb={"figure": {"caption": "Heteroscedastic GEV posterior on the fine grid: inferred GEV scale median (left), 100-year return level error on the same colour scale as the constant-scale model (centre), and 90% credible interval width for the 100-year return level (right).", "name": "fig-extreme-values-heteroscedastic-comparison"}}
 fig, (ax_sig, ax_err, ax_ci) = plt.subplots(1, 3, figsize=(15, 4), sharey=True)
 
-sigma_het_grid.plot(ax=ax_sig, cmap="magma_r", cbar_kwargs={"label": "Scale [mm]"})
+sigma_het_grid.plot(ax=ax_sig, cmap=LEDGER_SEQ, cbar_kwargs={"label": "Scale [mm]"})
 ax_sig.set_title("Inferred GEV scale")
 
 (rl100_het_median - true_rl100).plot(
     ax=ax_err,
-    cmap="RdBu_r",
+    cmap=LEDGER_DIV,
     vmin=-error_lim,
     vmax=error_lim,
     cbar_kwargs={"label": "Median minus truth [mm]"},
@@ -788,7 +820,7 @@ ax_err.set_title("100-year return level error")
 ax_err.set_ylabel("")
 
 rl100_het_width.plot(
-    ax=ax_ci, cmap="viridis", cbar_kwargs={"label": "90% CI width [mm]"}
+    ax=ax_ci, cmap=LEDGER_SEQ, cbar_kwargs={"label": "90% CI width [mm]"}
 )
 ax_ci.set_title("100-year return level 90% CI width")
 ax_ci.set_ylabel("")
@@ -802,10 +834,10 @@ plt.show()
 # ## Site-level return-level curves
 #
 # Finally, we inspect full return-level curves across return periods from 2 to 200
-# years at two contrasting sites ({numref}`fig-extreme-values-return-level-curves`):
-# a wet windward upland site and a drier eastern lowland site. At both sites,
+# years at a wet windward upland site and a drier eastern lowland site in
+# {numref}`fig-extreme-values-return-level-curves`. At both sites,
 # `HeteroscedasticGEV` tracks the true curve closely across the entire tail and
-# provides realistic uncertainty bands that grow with return period.
+# provides uncertainty bands that grow with return period.
 
 # %% mystnb={"figure": {"caption": "Return-level curves (median and 90% credible interval) at a wet windward upland site (left) and a drier eastern lowland site (right), comparing the constant-scale GEV GP, the heteroscedastic GEV GP, and the true GEV curve.", "name": "fig-extreme-values-return-level-curves"}}
 curve_periods = jnp.geomspace(2.0, 200.0, 40)
@@ -847,49 +879,54 @@ for ax, (label, site_lat, site_lon) in zip(axes, sites, strict=True):
     q_het_site = jnp.quantile(curve_het, jnp.array([0.05, 0.5, 0.95]), axis=0)
 
     ax.plot(
-        curve_periods, true_curve, "--", color="black", linewidth=1.8, label="Truth"
+        curve_periods,
+        true_curve,
+        "--",
+        color=LEDGER_INK,
+        linewidth=1.8,
+        label="Truth",
     )
     ax.plot(
         curve_periods,
         q_gev_site[1],
-        color=cols[0],
+        color=cols[1],
         linewidth=2.0,
-        label="GEV (constant scale)",
+        label="GEV, constant scale",
     )
     ax.fill_between(
-        curve_periods, q_gev_site[0], q_gev_site[2], color=cols[0], alpha=0.2
+        curve_periods, q_gev_site[0], q_gev_site[2], color=cols[1], alpha=0.2
     )
     ax.plot(
         curve_periods,
         q_het_site[1],
-        color=cols[1],
+        color=cols[0],
         linewidth=2.0,
         label="HeteroscedasticGEV",
     )
     ax.fill_between(
-        curve_periods, q_het_site[0], q_het_site[2], color=cols[1], alpha=0.25
+        curve_periods, q_het_site[0], q_het_site[2], color=cols[0], alpha=0.25
     )
 
     ax.set_xscale("log")
     ax.set_xlabel("Return period [years]")
-    ax.set_title(f"{label} ({site_elev:.0f} m)")
+    ax.set_title(f"{label}, {site_elev:.0f} m")
     ax.legend(loc="upper left")
 
 axes[0].set_ylabel("Return level [mm]")
 plt.show()
 
 # %% [markdown]
-# ## When to choose `GEV` vs `HeteroscedasticGEV`
+# ## Choosing between `GEV` and `HeteroscedasticGEV`
 #
-# - Start with [`GEV`](#gpjax.likelihoods.GEV) when records are short, stations have
-#   few repeated years, or the spread of maxima is roughly uniform across the domain.
-# - Move to [`HeteroscedasticGEV`](#gpjax.likelihoods.HeteroscedasticGEV) when
-#   stations have many years of block maxima and empirical spreads differ clearly
-#   across regions or elevations, as in {numref}`fig-extreme-values-observed-data`.
-# - To include a climate-change covariate such as global mean surface temperature in
-#   the GEV location, add it as an input column with a `Linear` kernel on that column
-#   and compare two climate states with paired dense samples from
-#   [`return_period_samples`](#gpjax.likelihoods.GEV.return_period_samples).
+# Start with [`GEV`](#gpjax.likelihoods.GEV) when records are short, stations have few
+# repeated years, or the spread of annual maxima is roughly uniform across the domain.
+# Move to [`HeteroscedasticGEV`](#gpjax.likelihoods.HeteroscedasticGEV) when stations
+# provide many years of block maxima and empirical spreads differ clearly across
+# regions or elevations, as in {numref}`fig-extreme-values-observed-data`. To include a
+# climate-change covariate such as global mean surface temperature in the GEV location,
+# add it as an input column with a `Linear` kernel on that column and compare two
+# climate states using paired dense samples from
+# [`return_period_samples`](#gpjax.likelihoods.GEV.return_period_samples).
 #
 # ## References
 #
