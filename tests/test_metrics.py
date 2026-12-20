@@ -1,5 +1,3 @@
-from gpjax.distributions import GaussianDistribution
-from gpjax.metrics import crps, interval_coverage, pit
 from hypothesis import (
     given,
     strategies as st,
@@ -11,6 +9,9 @@ import numpy as np
 from numpyro.distributions import Bernoulli
 import pytest
 from scipy import stats
+
+from gpjax.distributions import GaussianDistribution
+from gpjax.metrics import crps, interval_coverage, pit
 
 
 def _distribution(mean, variance):
