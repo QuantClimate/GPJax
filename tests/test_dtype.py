@@ -18,6 +18,12 @@ float64.  The global ``jax_enable_x64`` flag is toggled per-test via the
 *enable_x64* fixture so these tests exercise both precision modes.
 """
 
+from jax import config
+import jax.numpy as jnp
+import jax.random as jr
+import lineax as lx
+import pytest
+
 from gpjax.dataset import Dataset
 from gpjax.distributions import GaussianDistribution, GeneralisedExtremeValue
 from gpjax.gps import Prior
@@ -33,12 +39,6 @@ from gpjax.objectives import (
     conjugate_mll,
     elbo,
 )
-from jax import config
-import jax.numpy as jnp
-import jax.random as jr
-import lineax as lx
-import pytest
-
 from tests._categorical_helpers import (
     three_class_data,
     whitened_family,

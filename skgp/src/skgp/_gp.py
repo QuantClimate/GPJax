@@ -15,6 +15,15 @@ import operator
 from typing import Any
 
 import equinox as eqx
+import jax
+from jax.flatten_util import ravel_pytree
+import jax.numpy as jnp
+import numpy as np
+import optax
+import paramax
+from paramax import AbstractUnwrappable
+from scipy.optimize import OptimizeResult, minimize
+
 import gpjax as gpx
 from gpjax.kernels import AbstractKernel, ProductKernel, SumKernel
 from gpjax.kernels.base import CombinationKernel
@@ -25,15 +34,6 @@ from gpjax.mean_functions import (
     SumMeanFunction,
 )
 from gpjax.parameters import NonNegativeReal, PositiveReal, val
-import jax
-from jax.flatten_util import ravel_pytree
-import jax.numpy as jnp
-import numpy as np
-import optax
-import paramax
-from paramax import AbstractUnwrappable
-from scipy.optimize import OptimizeResult, minimize
-
 from skgp import _how_a_fit_ended
 from skgp._constants import Constant as C
 from skgp._scaling import Standardiser

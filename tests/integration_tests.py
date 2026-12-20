@@ -28,9 +28,10 @@ from typing import (
     Any,
 )
 
-import gpjax
 import jax.numpy as jnp
 import jupytext
+
+import gpjax
 
 # %%
 get_last = lambda x: x[-1]

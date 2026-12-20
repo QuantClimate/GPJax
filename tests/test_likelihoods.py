@@ -16,6 +16,22 @@
 from collections.abc import Callable
 
 import equinox as eqx
+import jax
+from jax import config
+import jax.numpy as jnp
+import jax.random as jr
+from jaxtyping import (
+    Array,
+    Float,
+)
+import lineax as lx
+import numpy as np
+import numpyro.distributions as npd
+import optax as ox
+import paramax
+import pytest
+from scipy import stats
+
 import gpjax as gpx
 from gpjax.distributions import (
     GaussianDistribution,
@@ -34,21 +50,6 @@ from gpjax.parameters import (
     SigmoidBounded,
     val,
 )
-import jax
-from jax import config
-import jax.numpy as jnp
-import jax.random as jr
-from jaxtyping import (
-    Array,
-    Float,
-)
-import lineax as lx
-import numpy as np
-import numpyro.distributions as npd
-import optax as ox
-import paramax
-import pytest
-from scipy import stats
 
 # Enable Float64 for more stable matrix inversions.
 config.update("jax_enable_x64", True)

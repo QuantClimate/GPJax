@@ -10,11 +10,6 @@
 # # See the License for the specific language governing permissions and
 # # limitations under the License.
 
-from gpjax.kernels.non_euclidean import GraphKernel
-from gpjax.kernels.non_euclidean.utils import (
-    calculate_heat_semigroup,
-    jax_gather_nd,
-)
 from jax import (
     config,
     jit,
@@ -23,6 +18,12 @@ from jax import (
 import jax.numpy as jnp
 import networkx as nx
 import pytest
+
+from gpjax.kernels.non_euclidean import GraphKernel
+from gpjax.kernels.non_euclidean.utils import (
+    calculate_heat_semigroup,
+    jax_gather_nd,
+)
 
 # # Enable Float64 for more stable matrix inversions.
 config.update("jax_enable_x64", True)

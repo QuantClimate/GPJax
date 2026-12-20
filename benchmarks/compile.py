@@ -20,12 +20,12 @@ from __future__ import annotations
 
 import time
 
-import gpjax as gpx
-from gpjax import objectives
-from gpjax.variational_families import VariationalGaussian
 import jax
 
 from benchmarks._setup import M_INDUCING, make_inputs, make_outputs, realise
+import gpjax as gpx
+from gpjax import objectives
+from gpjax.variational_families import VariationalGaussian
 
 
 class CompileSuite:

@@ -4,13 +4,24 @@ build-backend = "uv_build"
 
 [project]
 name = "gpjax"
-version = "1.3.0"
+version = "1.4.0"
 description = 'Gaussian processes in JAX.'
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE.txt"]
-keywords = ["gaussian-processes jax machine-learning bayesian"]
+keywords = [
+  "gaussian-processes",
+  "jax",
+  "machine-learning",
+  "bayesian",
+  "climate",
+  "environmental-science",
+  "geostatistics",
+  "spatial-statistics",
+  "xarray",
+  "extreme-value",
+]
 authors = [{ name = "Thomas Pinder", email = "tompinder@live.co.uk" }]
 classifiers = [
   "Development Status :: 4 - Beta",
@@ -20,6 +31,10 @@ classifiers = [
   "Programming Language :: Python :: 3.14",
   "Programming Language :: Python :: Implementation :: CPython",
   "Programming Language :: Python :: Implementation :: PyPy",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Scientific/Engineering :: Atmospheric Science",
+  "Topic :: Scientific/Engineering :: GIS",
+  "Topic :: Scientific/Engineering :: Mathematics",
 ]
 dependencies = [
   "jax>=0.5.0",
@@ -384,7 +399,9 @@ exclude = ["docs/"]
 # force for them too.
 force-exclude = true
 line-length = 88
-src = ["gpjax", "tests", "benchmarks", "skgp/src", "skgp/tests"]
+# `.` resolves the flat-layout `gpjax/`, `tests/`, and `benchmarks/` packages;
+# `skgp/src` and `skgp/tests` resolve `skgp` and its test `helpers` module.
+src = [".", "skgp/src", "skgp/tests"]
 target-version = "py312"
 
 [tool.ruff.lint]
@@ -439,6 +456,10 @@ ignore = [
 unfixable = ["ERA001", "F401", "F841", "T201", "T203"]
 
 [tool.ruff.lint.isort]
+# Pin first-party packages explicitly so external linters (for example
+# CodeFactor) agree with local ruff and GitHub Actions even if `src` is not
+# resolved from the repository root.
+known-first-party = ["gpjax", "skgp", "helpers"]
 combine-as-imports = true
 force-sort-within-sections = true
 force-wrap-aliases = true

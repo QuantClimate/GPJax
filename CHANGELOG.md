@@ -15,6 +15,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `metrics.pit` computes Gaussian probability integral transform values, and
   `metrics.interval_coverage` computes central prediction interval coverage.
 
+
+## [1.4.0] — 2026-12-19
+
+### Added
+
+- **`LowerTriangular.from_packed` and `LowerTriangular.identity`**
+  ([#839](https://github.com/QuantClimate/GPJax/issues/839)). Construct a
+  `LowerTriangular` directly from its packed unconstrained vector or as an
+  identity factor without allocating and inverting a dense $m \times m$
+  matrix. `VariationalGaussian` and its subclasses now use
+  `LowerTriangular.identity` for their default root covariance and accept an
+  existing `LowerTriangular` without materialising the dense matrix.
+
+### Fixed
+
+- **`GaussianDistribution.kl_divergence` works with `BlockDiag` and `Kronecker`
+  covariances** ([#709](https://github.com/QuantClimate/GPJax/issues/709)).
+  Before, the Cholesky triangular solve raised `NotImplementedError` because
+  `lx.has_unit_diagonal` was not registered for these operators.
+
 ## [1.3.0] — 2026-12-06
 
 ### Added
@@ -718,6 +738,7 @@ instructions.
 - Added: `equinox>=0.11`, `paramax>=0.0.5`, `lineax`.
 - Removed: `flax`, `cola-ml`.
 
+[1.4.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.4.0
 [1.3.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.3.0
 [1.2.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.2.0
 [1.1.0]: https://github.com/QuantClimate/GPJax/releases/tag/v1.1.0

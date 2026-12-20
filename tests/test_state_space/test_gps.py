@@ -1,12 +1,13 @@
 """Tests for StateSpacePrior and StateSpaceConjugateModel."""
 
-import gpjax as gpx
-from gpjax.distributions import GaussianDistribution
-from gpjax.state_space.gps import StateSpaceConjugateModel, StateSpacePrior
 import jax.numpy as jnp
 import lineax as lx
 import numpy as np
 import pytest
+
+import gpjax as gpx
+from gpjax.distributions import GaussianDistribution
+from gpjax.state_space.gps import StateSpaceConjugateModel, StateSpacePrior
 
 
 def test_state_space_prior_predict_diagonal_returns_gaussian_distribution():

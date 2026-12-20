@@ -7,6 +7,13 @@ from __future__ import annotations
 
 import warnings
 
+from hypothesis import given, settings
+import hypothesis.extra.numpy as hnp
+import hypothesis.strategies as st
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
 import gpjax as gpx
 from gpjax.state_space._validation import (
     sort_state_space_data,
@@ -14,12 +21,6 @@ from gpjax.state_space._validation import (
 )
 from gpjax.state_space.gps import StateSpacePrior
 from gpjax.state_space.objectives import state_space_mll
-from hypothesis import given, settings
-import hypothesis.extra.numpy as hnp
-import hypothesis.strategies as st
-import jax.numpy as jnp
-import numpy as np
-import pytest
 
 
 # Reusable strategy: a small sorted-time-series dataset.

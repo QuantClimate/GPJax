@@ -3,9 +3,10 @@
 See plans/2026-04-21-state-space-gps-design.md §Stage 2 square-root Kalman filter.
 """
 
-from gpjax.state_space.inference import _sign_normalise
 import jax.numpy as jnp
 import numpy as np
+
+from gpjax.state_space.inference import _sign_normalise
 
 
 def test_sign_normalise_makes_diagonal_non_negative():

@@ -14,6 +14,11 @@ consumes it. ``prior_kl`` is *not* part of that uniform contract and still
 diverges: only the collapsed family's KL is a function of the data.
 """
 
+import jax.numpy as jnp
+import networkx as nx
+import numpy as np
+import pytest
+
 import gpjax as gpx
 from gpjax.conditioning import (
     CollapsedPosterior,
@@ -27,11 +32,6 @@ from gpjax.variational_families import (
     VariationalGaussian,
     WhitenedVariationalGaussian,
 )
-import jax.numpy as jnp
-import networkx as nx
-import numpy as np
-import pytest
-
 from tests._dual_helpers import random_dual_sites
 
 _NUM_INDUCING = 5

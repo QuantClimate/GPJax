@@ -12,7 +12,6 @@ import re
 import warnings
 
 import equinox as eqx
-import gpjax as gpx
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -20,6 +19,7 @@ import paramax
 import polars as pl
 import pytest
 
+import gpjax as gpx
 from helpers import SCALES_FEATURES, capturing_records, scales_data, sine_data
 import skgp
 from skgp import GPClassifier, GPRegressor, SparseGPClassifier, SparseGPRegressor

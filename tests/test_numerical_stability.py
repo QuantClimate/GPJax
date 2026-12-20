@@ -5,6 +5,10 @@ trigger NaN/Inf: very small lengthscales, very large variances, extreme input
 ranges, and near-singular kernel matrices.
 """
 
+import jax.numpy as jnp
+import jax.random as jr
+import pytest
+
 import gpjax as gpx
 from gpjax.kernels.stationary import (
     RBF,
@@ -15,9 +19,6 @@ from gpjax.kernels.stationary import (
 )
 from gpjax.linalg.utils import add_jitter
 from gpjax.mean_functions import Zero
-import jax.numpy as jnp
-import jax.random as jr
-import pytest
 
 KERNEL_CLASSES = [RBF, Matern12, Matern32, Matern52, RationalQuadratic]
 

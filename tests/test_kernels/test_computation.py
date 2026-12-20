@@ -1,6 +1,11 @@
 import copy
 import pickle
 
+import jax
+import jax.numpy as jnp
+import lineax as lx
+import pytest
+
 from gpjax.kernels.computations import (
     ConstantDiagonalKernelComputation,
     DenseKernelComputation,
@@ -12,10 +17,6 @@ from gpjax.kernels.stationary import (
     Matern32,
     Matern52,
 )
-import jax
-import jax.numpy as jnp
-import lineax as lx
-import pytest
 
 
 @pytest.mark.parametrize(

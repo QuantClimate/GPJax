@@ -1,5 +1,11 @@
 """Tests for kernel computation engines: BasisFunctionComputation and EigenKernelComputation."""
 
+import jax.numpy as jnp
+import jax.random as jr
+import lineax as lx
+import networkx as nx
+import pytest
+
 from gpjax.kernels.approximations import RFF
 from gpjax.kernels.computations import (
     EigenKernelComputation,
@@ -11,11 +17,6 @@ from gpjax.kernels.stationary import (
     Matern32,
     Matern52,
 )
-import jax.numpy as jnp
-import jax.random as jr
-import lineax as lx
-import networkx as nx
-import pytest
 
 # ---------------------------------------------------------------------------
 # BasisFunctionComputation

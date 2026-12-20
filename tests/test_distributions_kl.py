@@ -5,13 +5,6 @@ Cholesky factorisations where two suffice, because `logdet` re-factorised
 covariances whose factors were already in hand.
 """
 
-import gpjax.distributions as distributions_module
-from gpjax.distributions import (
-    GaussianDistribution,
-    _kl_divergence,
-)
-from gpjax.linalg.custom_operators import BlockDiag, Kronecker
-import gpjax.linalg.utils as linalg_utils
 import jax
 import jax.numpy as jnp
 import jax.random as jr
@@ -19,6 +12,14 @@ import jax.scipy as jsp
 from jaxtyping import Array, Float
 import lineax as lx
 import pytest
+
+import gpjax.distributions as distributions_module
+from gpjax.distributions import (
+    GaussianDistribution,
+    _kl_divergence,
+)
+from gpjax.linalg.custom_operators import BlockDiag, Kronecker
+import gpjax.linalg.utils as linalg_utils
 
 # ---------------------------------------------------------------------------
 # Fixed problem data. The covariances are hard-coded (rather than regenerated

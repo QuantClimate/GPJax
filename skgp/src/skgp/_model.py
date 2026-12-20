@@ -27,8 +27,6 @@ from typing import (
 )
 import warnings
 
-from gpjax.kernels import AbstractKernel
-from gpjax.mean_functions import AbstractMeanFunction
 from narwhals.stable.v2.typing import IntoDataFrame
 import numpy as np
 from pydantic import (
@@ -43,6 +41,8 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails
 
+from gpjax.kernels import AbstractKernel
+from gpjax.mean_functions import AbstractMeanFunction
 from skgp import _checked, _frames, _gp, _how_a_fit_ended, _log
 from skgp._checked import CheckedData
 from skgp._config import config

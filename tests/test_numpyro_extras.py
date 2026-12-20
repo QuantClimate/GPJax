@@ -1,9 +1,10 @@
-import gpjax as gpx
 import jax.numpy as jnp
 import jax.random as jr
 import numpyro
 import numpyro.distributions as dist
 from numpyro.handlers import seed, trace
+
+import gpjax as gpx
 
 
 def test_numpyro_sample_into_gpjax_conjugate_mll():

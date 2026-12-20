@@ -4,6 +4,12 @@ from jax import config
 
 config.update("jax_enable_x64", True)
 
+import jax
+import jax.numpy as jnp
+import jax.random as jr
+import paramax
+import pytest
+
 from gpjax.kernels import RBF
 from gpjax.kernels.additive.oak import (
     OrthogonalAdditiveKernel,
@@ -11,11 +17,6 @@ from gpjax.kernels.additive.oak import (
     _newton_girard,
 )
 from gpjax.parameters import NonNegativeReal
-import jax
-import jax.numpy as jnp
-import jax.random as jr
-import paramax
-import pytest
 
 
 class TestConstrainedSEKernel:

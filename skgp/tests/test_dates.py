@@ -4,12 +4,12 @@ from datetime import UTC, date, datetime, timedelta
 import json
 import re
 
-import gpjax as gpx
 import numpy as np
 import pandas as pd
 import polars as pl
 import pytest
 
+import gpjax as gpx
 from skgp import GPRegressor
 
 # Twenty days from 2026-01-01, with a target that rises by 1 a day from 0, wobbling by about
