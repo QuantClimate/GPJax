@@ -45,6 +45,9 @@ from dataclasses import (
     field,
     replace,
 )
+import datetime
+import math
+import sys
 import typing as tp
 
 import jax
@@ -53,6 +56,7 @@ from jaxtyping import Float
 import lineax as lx
 import numpy as np
 
+from gpjax._constants import Constant as C
 from gpjax.dataset import Dataset
 from gpjax.distributions import GaussianDistribution
 from gpjax.typing import (
@@ -67,7 +71,28 @@ except ImportError as error:  # pragma: no cover - exercised without the extra
         "gpjax.xarray requires xarray; install it with pip install 'gpjax[xarray]'"
     ) from error
 
+
+@tp.runtime_checkable
+class _CFTimeDatetime(tp.Protocol):
+    r"""Structural type for a ``cftime`` datetime object."""
+
+    calendar: str
+    year: int
+    month: int
+    day: int
+
+    def __sub__(self, other: tp.Any) -> datetime.timedelta: ...
+    def __lt__(self, other: tp.Any) -> bool: ...
+
+
+class _AllMissingObject:
+    r"""Sentinel for an object-dtype input holding only missing entries."""
+
+
 Columns = dict[str, np.ndarray]
+TimeOrigin = np.datetime64 | _CFTimeDatetime
+
+_ALL_MISSING_OBJECT = _AllMissingObject()
 
 
 class InputTransform(abc.ABC):
@@ -77,7 +102,8 @@ class InputTransform(abc.ABC):
     ordered mapping. :func:`from_xarray` calls :meth:`fit` on the training
     columns, and the :class:`GridSpec` then applies the fitted transform to the
     training data and to every new grid, so both see the same encoding.
-    Datetime inputs are already float days since their time origin.
+    Datetime inputs (``datetime64`` or ``cftime``) are already float days since
+    their time origin.
     """
 
     def fit(self, columns: Columns) -> "InputTransform":
@@ -206,7 +232,8 @@ class Cyclic(InputTransform):
     ``2 pi value / period``, so values one period apart get the same encoding.
     Datetime inputs are days since their time origin: ``Cyclic("time", 365.25)``
     encodes the seasonal cycle, and ``Cyclic("lon", 360.0)`` removes the seam
-    in longitude.
+    in longitude. For ``cftime`` calendars, use the calendar year length such as
+    ``365.0`` (``noleap``) or ``360.0`` (``360_day``).
 
     Attributes:
         name: The column to encode.
@@ -249,7 +276,8 @@ class GridSpec:
         inputs: Input names, in the order they are read from the data.
         dims: The grid's dims, in the target's order.
         coords: The grid's coordinates, used to rebuild labelled output.
-        time_origins: For each datetime input, the timestamp encoded as day 0.
+        time_origins: For each ``datetime64`` or ``cftime`` input, the
+            timestamp encoded as day 0.
         mask: Boolean array over the full grid; ``True`` marks a cell that has a
             row in the flattened data.
         n_dropped: Number of grid cells dropped for containing NaN.
@@ -262,7 +290,7 @@ class GridSpec:
     inputs: tuple[str, ...]
     dims: tuple[str, ...]
     coords: tp.Mapping[tp.Hashable, xr.DataArray]
-    time_origins: dict[str, np.datetime64]
+    time_origins: dict[str, TimeOrigin]
     mask: np.ndarray
     n_dropped: int
     transforms: tuple[InputTransform, ...] = ()
@@ -311,13 +339,16 @@ class GridSpec:
             which carries this spec's target name, attributes and transforms.
 
         Raises:
-            ValueError: If an input is missing from ``obj``.
-            TypeError: If an input is non-numeric, or is a datetime now but was
-                not in training (or the reverse).
+            ValueError: If an input is missing from ``obj``, or a ``cftime``
+                input uses a different calendar from training.
+            TypeError: If an input is non-numeric, or does not match its
+                training datetime type (``datetime64``, ``cftime``, or numeric).
         """
         dataset, variables, dims = self._grid_of(obj)
         grid = xr.broadcast(*variables)[0].transpose(*dims)
-        input_matrix = _input_matrix(variables, grid, dims, self.time_origins)
+        input_matrix = _input_matrix(
+            self.inputs, variables, grid, dims, self.time_origins
+        )
         keep = np.isfinite(input_matrix).all(axis=1)
         test_spec = replace(
             self,
@@ -369,9 +400,10 @@ class GridSpec:
 
         Raises:
             ValueError: If ``chunk_size`` is not positive, an input is missing
-                from ``obj``, or ``predict_fn`` returns the wrong shape.
-            TypeError: If an input is non-numeric, or is a datetime now but was
-                not in training (or the reverse).
+                from ``obj``, ``predict_fn`` returns the wrong shape, or a
+                ``cftime`` input uses a different calendar from training.
+            TypeError: If an input is non-numeric, or does not match its
+                training datetime type (``datetime64``, ``cftime``, or numeric).
         """
         if chunk_size < 1:
             raise ValueError(f"chunk_size must be positive, not {chunk_size}")
@@ -615,9 +647,10 @@ def from_xarray(
 
     Every input is broadcast onto the target's grid, so an input on fewer dims
     (e.g. ``elevation(lat, lon)`` for a ``(time, lat, lon)`` target) repeats
-    along the rest. Datetime inputs become float days since their earliest
-    timestamp. The ``transforms`` then run in order, fitted on the kept cells,
-    to give the columns of ``X``; :attr:`GridSpec.columns` names them.
+    along the rest. Datetime inputs (``datetime64`` or ``cftime``) become float
+    days since their earliest timestamp. The ``transforms`` then run in order,
+    fitted on the kept cells, to give the columns of ``X``;
+    :attr:`GridSpec.columns` names them.
 
     Args:
         obj: The labelled data. A ``DataArray`` must be named, and that name is
@@ -637,12 +670,12 @@ def from_xarray(
     Raises:
         ValueError: If a name is missing, ``inputs`` is empty, repeats a name or
             includes the target, an input has a dim the target lacks, a
-            ``DataArray`` is unnamed, no cells survive NaN handling (or any
-            NaN is present when ``dropna=False``), or a transform rejects its
-            columns.
+            ``DataArray`` is unnamed, a ``cftime`` input mixes calendars, no
+            cells survive NaN handling (or any NaN is present when
+            ``dropna=False``), or a transform rejects its columns.
         TypeError: If ``inputs`` is a single string, or the target or an input
-            is not numeric (inputs may also be ``datetime64``; a
-            ``timedelta64`` is not numeric).
+            is not numeric (inputs may also be ``datetime64`` or ``cftime``
+            datetimes; a ``timedelta64`` is not numeric).
     """
     if isinstance(inputs, str):
         raise TypeError(
@@ -657,12 +690,22 @@ def from_xarray(
     dataset = _as_dataset(obj)
     target_values, *variables = _resolve(dataset, [target, *inputs])
     dims = tuple(target_values.dims)
-    time_origins = {
-        variable.name: _earliest(variable.values)
-        for variable in variables
-        if np.issubdtype(variable.dtype, np.datetime64)
-    }
-    input_matrix = _input_matrix(variables, target_values, dims, time_origins)
+    time_origins: dict[str, TimeOrigin] = {}
+    missing_object_inputs: set[str] = set()
+    for name, variable in zip(inputs, variables, strict=True):
+        origin = _time_origin(name, variable.values)
+        if isinstance(origin, _AllMissingObject):
+            missing_object_inputs.add(name)
+        elif origin is not None:
+            time_origins[name] = origin
+    input_matrix = _input_matrix(
+        inputs,
+        variables,
+        target_values,
+        dims,
+        time_origins,
+        missing_object_inputs=missing_object_inputs,
+    )
     outputs = _as_float(target_values.values.reshape(-1, 1), f"target {target!r}")
 
     keep = np.isfinite(input_matrix).all(axis=1) & np.isfinite(outputs[:, 0])
@@ -813,45 +856,207 @@ def _grid_coords(
     }
 
 
+def _is_missing(value: tp.Any) -> bool:
+    r"""Return True when ``value`` is ``None`` or a NaN float."""
+    if value is None:
+        return True
+    if isinstance(value, (float, np.floating)):
+        return math.isnan(value)
+    return False
+
+
+def _is_cftime(value: tp.Any) -> bool:
+    r"""Return True when ``value`` is a ``cftime`` datetime or compatible object."""
+    cftime_mod = sys.modules.get("cftime")
+    cftime_dt = getattr(cftime_mod, "datetime", None)
+    if isinstance(cftime_dt, type) and isinstance(value, cftime_dt):
+        return True
+    if not (
+        isinstance(getattr(value, "calendar", None), str)
+        and isinstance(getattr(value, "year", None), int)
+        and isinstance(getattr(value, "month", None), int)
+        and isinstance(getattr(value, "day", None), int)
+    ):
+        return False
+    try:
+        delta = value - value
+    except TypeError:
+        return False
+    return isinstance(delta, datetime.timedelta)
+
+
+def _first_cftime(values: np.ndarray) -> _CFTimeDatetime | None:
+    r"""Return the first ``cftime`` entry in an object array, or ``None``."""
+    if values.dtype != object:
+        return None
+    for value in values.flat:
+        if not _is_missing(value):
+            return value if _is_cftime(value) else None
+    return None
+
+
 def _earliest(timestamps: np.ndarray) -> np.datetime64:
-    r"""The earliest non-NaT timestamp, or NaT if there is none."""
+    r"""Return the earliest non-NaT timestamp, or NaT if there is none."""
     valid = timestamps[~np.isnat(timestamps)]
     return valid.min() if valid.size else np.datetime64("NaT")
 
 
+def _time_origin(
+    name: str, values: np.ndarray
+) -> TimeOrigin | _AllMissingObject | None:
+    r"""Find the earliest timestamp for a datetime input, or ``None`` if not datetime.
+
+    Returns ``_ALL_MISSING_OBJECT`` when an object array holds only missing
+    entries (``None`` or NaN). Raises if a ``cftime`` array mixes calendars or
+    mixes ``cftime`` entries with other values.
+    """
+    if np.issubdtype(values.dtype, np.datetime64):
+        return _earliest(values)
+    if values.dtype != object:
+        return None
+    earliest: _CFTimeDatetime | None = None
+    for value in values.flat:
+        if _is_missing(value):
+            continue
+        if not _is_cftime(value):
+            if earliest is not None:
+                raise TypeError(
+                    f"input {name!r} mixes cftime datetimes with "
+                    f"{type(value).__name__!r}"
+                )
+            return None
+        if earliest is None:
+            earliest = value
+        else:
+            if value.calendar != earliest.calendar:
+                raise ValueError(
+                    f"input {name!r} mixes cftime calendars "
+                    f"{earliest.calendar!r} and {value.calendar!r}"
+                )
+            earliest = min(earliest, value)
+    if earliest is None:
+        return _ALL_MISSING_OBJECT
+    return earliest
+
+
 def _input_matrix(
+    names: tp.Sequence[str],
     variables: list[xr.DataArray],
     grid: xr.DataArray,
     dims: tuple[str, ...],
-    time_origins: dict[str, np.datetime64],
+    time_origins: dict[str, TimeOrigin],
+    *,
+    missing_object_inputs: tp.AbstractSet[str] = frozenset(),
 ) -> np.ndarray:
     r"""Stack ``variables`` into an ``(N, D)`` float matrix over ``grid``."""
     columns = [
-        _encode(variable.name, _column(variable, grid, dims), time_origins)
-        for variable in variables
+        _encode(
+            name,
+            _column(variable, grid, dims),
+            time_origins,
+            missing_object_inputs=missing_object_inputs,
+        )
+        for name, variable in zip(names, variables, strict=True)
     ]
     return np.stack(columns, axis=1)
 
 
+def _encode_cftime(
+    name: str, column: np.ndarray, origin: _CFTimeDatetime
+) -> np.ndarray:
+    r"""Encode a flat ``cftime`` column as float days since ``origin``."""
+    expected_calendar = origin.calendar
+    days = np.empty(column.size, dtype=float)
+    for i, value in enumerate(column.flat):
+        if _is_missing(value):
+            days[i] = np.nan
+        elif not _is_cftime(value):
+            raise TypeError(
+                f"input {name!r} was a cftime datetime "
+                f"(calendar {expected_calendar!r}) when the spec was built, "
+                f"but contains {type(value).__name__!r}"
+            )
+        elif value.calendar != expected_calendar:
+            raise ValueError(
+                f"input {name!r} uses cftime calendar {value.calendar!r}, "
+                f"but the spec was built with calendar {expected_calendar!r}"
+            )
+        else:
+            days[i] = (value - origin).total_seconds() / C.SECONDS_PER_DAY
+    return days
+
+
+def _encode_with_origin(
+    name: str,
+    column: np.ndarray,
+    origin: TimeOrigin,
+    is_datetime64: bool,
+) -> np.ndarray:
+    r"""Encode a column whose training spec recorded ``origin``."""
+    if isinstance(origin, np.datetime64):
+        if is_datetime64:
+            days = (column - origin) / np.timedelta64(1, "D")
+            return np.where(np.isnat(column), np.nan, days)
+        sample = _first_cftime(column)
+        if sample is not None:
+            raise TypeError(
+                f"input {name!r} was a datetime64 when the spec was built, "
+                f"but is a cftime datetime (calendar {sample.calendar!r}) now; "
+                "encode it the same way in both"
+            )
+        raise TypeError(
+            f"input {name!r} was a datetime when the spec was built but "
+            "is not a datetime now; encode it the same way in both"
+        )
+
+    if is_datetime64:
+        raise TypeError(
+            f"input {name!r} was a cftime datetime "
+            f"(calendar {origin.calendar!r}) when the spec was built, "
+            "but is a datetime64 now; encode it the same way in both"
+        )
+    if column.dtype != object:
+        raise TypeError(
+            f"input {name!r} was a cftime datetime "
+            f"(calendar {origin.calendar!r}) when the spec was built, "
+            "but is not a cftime datetime now; encode it the same way in both"
+        )
+    return _encode_cftime(name, column, origin)
+
+
 def _encode(
-    name: tp.Hashable, column: np.ndarray, time_origins: dict[str, np.datetime64]
+    name: str,
+    column: np.ndarray,
+    time_origins: dict[str, TimeOrigin],
+    *,
+    missing_object_inputs: tp.AbstractSet[str] = frozenset(),
 ) -> np.ndarray:
     r"""Encode one flat input column as floats.
 
     A datetime input must have a time origin, and an input with a time origin
-    must still be a datetime: otherwise the same number would mean different
-    things in training and prediction.
+    must keep the same datetime type (``datetime64`` or ``cftime`` with the
+    same calendar). Otherwise the same number would mean different things in
+    training and prediction.
     """
-    is_datetime = np.issubdtype(column.dtype, np.datetime64)
-    if is_datetime != (name in time_origins):
-        then, now = ("a", "not a") if name in time_origins else ("not a", "a")
+    if name in missing_object_inputs:
+        return np.full(column.size, np.nan, dtype=float)
+
+    is_datetime64 = np.issubdtype(column.dtype, np.datetime64)
+    if name in time_origins:
+        return _encode_with_origin(name, column, time_origins[name], is_datetime64)
+
+    if is_datetime64:
         raise TypeError(
-            f"input {name!r} was {then} datetime when the spec was built but "
-            f"is {now} datetime now; encode it the same way in both"
+            f"input {name!r} was not a datetime when the spec was built but "
+            "is a datetime now; encode it the same way in both"
         )
-    if is_datetime:
-        days = (column - time_origins[name]) / np.timedelta64(1, "D")
-        return np.where(np.isnat(column), np.nan, days)
+    sample = _first_cftime(column)
+    if sample is not None:
+        raise TypeError(
+            f"input {name!r} was not a datetime when the spec was built but "
+            f"is a cftime datetime (calendar {sample.calendar!r}) now; "
+            "encode it the same way in both"
+        )
     return _as_float(column, f"input {name!r}")
 
 
