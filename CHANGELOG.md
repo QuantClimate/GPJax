@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Stationary kernels accept NumPy arrays as `lengthscale`**
+  ([#893](https://github.com/QuantClimate/GPJax/issues/893)).
+  Before, the lengthscale check raised `TypeError` for a NumPy array, although
+  the `lengthscale` annotation includes NumPy arrays.
+
 ## [1.5.0] — 2026-12-20
 
 ### Added

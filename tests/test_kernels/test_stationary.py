@@ -21,6 +21,7 @@ import jax
 from jax import config
 import jax.numpy as jnp
 import lineax as lx
+import numpy as np
 import paramax
 from paramax import AbstractUnwrappable
 import pytest
@@ -143,7 +144,9 @@ def test_init_defaults(kernel: type[StationaryKernel]):
 
 
 @pytest.mark.parametrize("kernel", [k[0] for k in TESTED_KERNELS])
-@pytest.mark.parametrize("lengthscale", LENGTHSCALES)
+@pytest.mark.parametrize(
+    "lengthscale", [*LENGTHSCALES, np.array(0.1), np.array([0.1, 0.2])]
+)
 def test_init_lengthscales(kernel: type[StationaryKernel], lengthscale):
     # We can skip the White kernel as it does not have a lengthscale
     if kernel == White:

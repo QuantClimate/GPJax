@@ -19,6 +19,7 @@ import typing as tp
 import equinox as eqx
 import jax.numpy as jnp
 from jaxtyping import Float
+import numpy as np
 import numpyro.distributions as npd
 from paramax import AbstractUnwrappable
 
@@ -192,12 +193,12 @@ def _check_lengthscale(lengthscale: tp.Any):
         _check_lengthscale(val(lengthscale))
         return
 
-    if not isinstance(lengthscale, (int, float, jnp.ndarray, list, tuple)):
+    if not isinstance(lengthscale, (int, float, np.ndarray, jnp.ndarray, list, tuple)):
         raise TypeError(
             f"Expected `lengthscale` to be a array-like. Got {lengthscale}."
         )
 
-    if isinstance(lengthscale, (jnp.ndarray, list)):
+    if isinstance(lengthscale, (np.ndarray, jnp.ndarray, list)):
         ls_shape = jnp.shape(jnp.asarray(lengthscale))
 
         if len(ls_shape) > 1:
