@@ -198,14 +198,12 @@ def _check_lengthscale(lengthscale: tp.Any):
             f"Expected `lengthscale` to be a array-like. Got {lengthscale}."
         )
 
-    if isinstance(lengthscale, (np.ndarray, jnp.ndarray, list)):
-        ls_shape = jnp.shape(jnp.asarray(lengthscale))
-
-        if len(ls_shape) > 1:
-            raise ValueError(
-                f"Expected `lengthscale` to be a scalar or 1D array. "
-                f"Got `lengthscale` with shape {ls_shape}."
-            )
+    ls_shape = jnp.shape(jnp.asarray(lengthscale))
+    if len(ls_shape) > 1:
+        raise ValueError(
+            f"Expected `lengthscale` to be a scalar or 1D array. "
+            f"Got `lengthscale` with shape {ls_shape}."
+        )
 
 
 __all__ = [
