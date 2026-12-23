@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`RFF` uses the `active_dims` of its base kernel.** Before, the random
+  Fourier features used all input columns. Thus a base kernel on a subset of
+  the columns raised a shape error, and a base kernel with reordered columns
+  and one lengthscale per input gave a wrong Gram matrix without an error.
+
 ## [1.5.0] — 2026-12-20
 
 ### Added

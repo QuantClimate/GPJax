@@ -223,3 +223,23 @@ def test_rff_gram_follows_a_change_of_the_base_kernel_lengthscale(dtype, lengths
 
     assert jnp.max(jnp.abs(after - before)) > 0.1
     assert jnp.max(jnp.abs(after - exact)) < 0.1
+
+
+@pytest.mark.parametrize(
+    ("active_dims", "lengthscale"),
+    [
+        ([0, 2], [0.5, 2.0]),
+        (slice(1, 3), [0.5, 2.0]),
+        ([2, 0, 1], [0.3, 1.0, 3.0]),
+    ],
+    ids=["subset", "slice", "permutation"],
+)
+def test_rff_uses_the_active_dims_of_the_base_kernel(active_dims, lengthscale):
+    x = jr.uniform(jr.key(0), shape=(20, 3), minval=-2.0, maxval=2.0)
+    base_kernel = RBF(active_dims=active_dims, lengthscale=jnp.array(lengthscale))
+    approx = RFF(base_kernel=base_kernel, num_basis_fns=5000, key=jr.key(1))
+    exact = base_kernel.gram(x).as_matrix()
+
+    assert approx.compute_features(x).shape == (20, 10000)
+    assert jnp.max(jnp.abs(approx.gram(x).as_matrix() - exact)) < 0.1
+    assert jnp.max(jnp.abs(approx.cross_covariance(x, x[:5]) - exact[:, :5])) < 0.1
