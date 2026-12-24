@@ -20,7 +20,11 @@ def _sign_normalise(R):
 
     See plans/2026-04-21-state-space-gps-design.md §Stage 2 (`_sign_normalise`).
     """
-    row_signs = jnp.where(jnp.diag(R) < 0, -1.0, 1.0)
+    row_signs = jnp.where(
+        jnp.diag(R) < 0,
+        jnp.asarray(-1.0, dtype=R.dtype),
+        jnp.asarray(1.0, dtype=R.dtype),
+    )
     return row_signs[:, None] * R
 
 
@@ -78,7 +82,10 @@ def _sqrt_update(
     state_dim = L_pred.shape[0]
     H_L_pred = (observation_matrix @ L_pred).reshape(-1)
     top_row = jnp.concatenate(
-        [jnp.atleast_1d(observation_stddev), jnp.zeros(state_dim)]
+        [
+            jnp.atleast_1d(observation_stddev),
+            jnp.zeros(state_dim, dtype=L_pred.dtype),
+        ]
     )
     bottom_rows = jnp.concatenate([H_L_pred[:, None], L_pred.T], axis=1)
     pre_array = jnp.concatenate([top_row[None, :], bottom_rows], axis=0)
@@ -99,7 +106,46 @@ def _sqrt_update(
     return mean_updated, L_updated, log_likelihood_increment
 
 
-def _filter_step(sde, sigma_eff, carry, scan_input):
+def _resolve_sigma_eff(sigma_eff, num_steps: int, is_observed):
+    """Resolve scalar or per-step observation standard deviations.
+
+    Accepts either a scalar (broadcast across all steps) or a 1-D array of
+    length ``num_steps``. Non-finite entries (for example, ``inf`` from a
+    zero-precision variational site) are treated as unobserved and replaced
+    with a finite sentinel so the skipped branch never passes ``inf`` into QR.
+
+    Args:
+        sigma_eff: Scalar or 1-D array of shape ``(num_steps,)``.
+        num_steps: Number of time steps ``N``.
+        is_observed: Boolean mask of shape ``(num_steps,)``.
+
+    Returns:
+        tuple: ``(safe_sigma_vec, effective_observed)``, both of shape
+            ``(num_steps,)``.
+    """
+    sigma_arr = jnp.asarray(sigma_eff)
+    if sigma_arr.ndim == 0:
+        sigma_vec = jnp.broadcast_to(sigma_arr, (num_steps,))
+    elif sigma_arr.ndim == 1:
+        if sigma_arr.shape[0] != num_steps:
+            raise ValueError(
+                f"Per-step sigma_eff must have length {num_steps}, "
+                f"got shape {sigma_arr.shape}."
+            )
+        sigma_vec = sigma_arr
+    else:
+        raise ValueError(
+            f"sigma_eff must be scalar or 1-D, got {sigma_arr.ndim}-D array "
+            f"with shape {sigma_arr.shape}."
+        )
+    effective_observed = is_observed & jnp.isfinite(sigma_vec)
+    safe_sigma = jnp.where(
+        effective_observed, sigma_vec, jnp.ones(num_steps, dtype=sigma_vec.dtype)
+    )
+    return safe_sigma, effective_observed
+
+
+def _filter_step(sde, carry, scan_input):
     """One ``lax.scan`` step of the square-root Kalman filter.
 
     Predicts from ``carry = (mean, L)``, then updates if the step is observed.
@@ -107,7 +153,7 @@ def _filter_step(sde, sigma_eff, carry, scan_input):
     ``(mean_updated, L_updated, mean_predicted, log_likelihood_increment)``.
     """
     mean_prev, L_prev = carry
-    time_step, observation, observation_flag = scan_input
+    time_step, observation, observation_flag, sigma_step = scan_input
 
     transition_matrix, L_Q = sde.discretise(time_step)
     mean_predicted, L_predicted = _sqrt_predict(
@@ -116,11 +162,11 @@ def _filter_step(sde, sigma_eff, carry, scan_input):
 
     def do_update(args):
         mean, L = args
-        return _sqrt_update(mean, L, observation, sde.observation_matrix, sigma_eff)
+        return _sqrt_update(mean, L, observation, sde.observation_matrix, sigma_step)
 
     def skip_update(args):
         mean, L = args
-        return mean, L, jnp.asarray(0.0)
+        return mean, L, jnp.asarray(0.0, dtype=mean.dtype)
 
     mean_updated, L_updated, log_likelihood_increment = jax.lax.cond(
         observation_flag,
@@ -194,7 +240,10 @@ def kalman_filter(
         is_observed (Bool[Array, "num_train"]): At indices where this is
             ``False`` the update step is a no-op (predict only). Useful for
             masked observations.
-        sigma_eff (Float[Array, ""]): Effective observation standard deviation.
+        sigma_eff (Float[Array, ""] | Float[Array, "num_train"]): Effective
+            observation standard deviation, either a scalar shared across all
+            steps or a per-step 1-D array. Non-finite entries are masked out as
+            unobserved.
         chunk_size (int | None, keyword-only): Static chunk length for the inner
             scan. ``None`` resolves to ``round(sqrt(num_steps))`` (clamped to
             ``>= 1``). Values larger than ``num_steps`` are clamped to
@@ -210,6 +259,10 @@ def kalman_filter(
     resolved_chunk_size = _resolve_chunk_size(num_steps, chunk_size)
     pad_len = (-num_steps) % resolved_chunk_size
 
+    sigma_vec, effective_observed = _resolve_sigma_eff(
+        sigma_eff, num_steps, is_observed
+    )
+
     if pad_len > 0:
         centred_targets_padded = jnp.concatenate(
             [centred_targets, jnp.zeros(pad_len, dtype=centred_targets.dtype)]
@@ -218,12 +271,16 @@ def kalman_filter(
             [time_steps, jnp.zeros(pad_len, dtype=time_steps.dtype)]
         )
         is_observed_padded = jnp.concatenate(
-            [is_observed, jnp.zeros(pad_len, dtype=bool)]
+            [effective_observed, jnp.zeros(pad_len, dtype=bool)]
+        )
+        sigma_padded = jnp.concatenate(
+            [sigma_vec, jnp.ones(pad_len, dtype=sigma_vec.dtype)]
         )
     else:
         centred_targets_padded = centred_targets
         time_steps_padded = time_steps
-        is_observed_padded = is_observed
+        is_observed_padded = effective_observed
+        sigma_padded = sigma_vec
 
     num_padded_steps = num_steps + pad_len
     num_chunks = num_padded_steps // resolved_chunk_size
@@ -231,14 +288,19 @@ def kalman_filter(
     time_steps_chunked = time_steps_padded.reshape(num_chunks, resolved_chunk_size)
     targets_chunked = centred_targets_padded.reshape(num_chunks, resolved_chunk_size)
     is_observed_chunked = is_observed_padded.reshape(num_chunks, resolved_chunk_size)
+    sigma_chunked = sigma_padded.reshape(num_chunks, resolved_chunk_size)
 
-    mean_init = jnp.zeros(sde.state_dim)
-    L_init = sde.stationary_state_cov_sqrt
+    work_dtype = jnp.result_type(
+        sde.stationary_state_cov_sqrt.dtype,
+        sde.observation_matrix.dtype,
+        centred_targets.dtype,
+        sigma_vec.dtype,
+    )
+    L_init = sde.stationary_state_cov_sqrt.astype(work_dtype)
+    mean_init = jnp.zeros(sde.state_dim, dtype=work_dtype)
 
     def step(carry, scan_input):
-        new_carry, (*_, log_likelihood_increment) = _filter_step(
-            sde, sigma_eff, carry, scan_input
-        )
+        new_carry, (*_, log_likelihood_increment) = _filter_step(sde, carry, scan_input)
         return new_carry, log_likelihood_increment
 
     @jax.checkpoint
@@ -252,7 +314,12 @@ def kalman_filter(
         new_carry, log_likelihood_increments_chunk = inner_scan(carry, chunk_inputs)
         return new_carry, log_likelihood_increments_chunk
 
-    chunk_inputs_packed = (time_steps_chunked, targets_chunked, is_observed_chunked)
+    chunk_inputs_packed = (
+        time_steps_chunked,
+        targets_chunked,
+        is_observed_chunked,
+        sigma_chunked,
+    )
     _, log_likelihood_increments_per_chunk = jax.lax.scan(
         outer_step, (mean_init, L_init), chunk_inputs_packed
     )
@@ -283,16 +350,29 @@ def _sqrt_filter_forward(
     filtered state at index ``i`` together with the predicted mean at index
     ``i + 1`` (i.e. the forward predict from ``i`` to ``i + 1``).
 
+    Accepts either a scalar or a per-step 1-D ``sigma_eff`` array; non-finite
+    entries are treated as unobserved.
+
     Implementation: a single ``lax.scan`` (no chunking) with a richer per-step
     output. The smoother runs at predict time, not under reverse-mode autodiff
     of the marginal log-likelihood, so chunking for AD memory is unnecessary.
 
     See plans/2026-04-21-state-space-gps-design.md §Stage 3.
     """
-    mean_init = jnp.zeros(sde.state_dim)
-    L_init = sde.stationary_state_cov_sqrt
-    step = functools.partial(_filter_step, sde, sigma_eff)
-    scan_inputs = (time_steps, centred_targets, is_observed)
+    num_steps = int(time_steps.shape[0])
+    sigma_vec, effective_observed = _resolve_sigma_eff(
+        sigma_eff, num_steps, is_observed
+    )
+    work_dtype = jnp.result_type(
+        sde.stationary_state_cov_sqrt.dtype,
+        sde.observation_matrix.dtype,
+        centred_targets.dtype,
+        sigma_vec.dtype,
+    )
+    L_init = sde.stationary_state_cov_sqrt.astype(work_dtype)
+    mean_init = jnp.zeros(sde.state_dim, dtype=work_dtype)
+    step = functools.partial(_filter_step, sde)
+    scan_inputs = (time_steps, centred_targets, effective_observed, sigma_vec)
     _, (means_updated, Ls_updated, means_predicted, log_likelihood_increments) = (
         jax.lax.scan(step, (mean_init, L_init), scan_inputs)
     )
@@ -400,7 +480,8 @@ def rts_smoother(sde, forward_outputs, time_steps, *, return_gains: bool = False
         # virtual measurement update "A_{i+1} @ x_i observed with noise
         # Q_{i+1}" -- see docstring derivation. Never forms L @ L.T.
         top_block = jnp.concatenate(
-            [L_Q_next.T, jnp.zeros((state_dim, state_dim))], axis=1
+            [L_Q_next.T, jnp.zeros((state_dim, state_dim), dtype=L_filtered.dtype)],
+            axis=1,
         )
         bottom_block = jnp.concatenate(
             [(transition_matrix_next @ L_filtered).T, L_filtered.T], axis=1
