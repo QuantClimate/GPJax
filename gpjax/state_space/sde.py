@@ -32,7 +32,7 @@ class LinearSDE(eqx.Module):
     drift_matrix: Float[Array, "state_dim state_dim"]
     diffusion_matrix: Float[Array, "state_dim noise_dim"]
     process_noise_spectral_density: Float[Array, "noise_dim noise_dim"]
-    observation_matrix: Float[Array, "1 state_dim"]
+    observation_matrix: Float[Array, "obs_dim state_dim"]
     stationary_state_cov_sqrt: Float[Array, "state_dim state_dim"]
 
     state_dim: int = eqx.field(static=True)
