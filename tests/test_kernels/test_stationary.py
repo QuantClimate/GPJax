@@ -21,6 +21,7 @@ import jax
 from jax import config
 import jax.numpy as jnp
 import lineax as lx
+import numpy as np
 import paramax
 from paramax import AbstractUnwrappable
 import pytest
@@ -301,3 +302,11 @@ def test_powered_exponential_is_positive_definite(power):
     X = jnp.linspace(0.0, 5.0, 200)[:, None]
     gram = PoweredExponential(power=power).gram(X).as_matrix()
     assert float(jnp.linalg.eigvalsh(gram).min()) > -1e-8
+
+
+@pytest.mark.parametrize("kernel", [k[0] for k in TESTED_KERNELS if k[0] is not White])
+@pytest.mark.parametrize("lengthscale", [np.array(0.1), np.array([0.1, 0.2])])
+def test_init_numpy_lengthscale(kernel: type[StationaryKernel], lengthscale):
+    k = kernel(lengthscale=lengthscale)
+    assert jnp.allclose(val(k.lengthscale), jnp.asarray(lengthscale))
+    assert k.n_dims == (2 if np.ndim(lengthscale) else None)
