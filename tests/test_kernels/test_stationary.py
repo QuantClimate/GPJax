@@ -21,6 +21,7 @@ import jax
 from jax import config
 import jax.numpy as jnp
 import lineax as lx
+import numpy as np
 import paramax
 from paramax import AbstractUnwrappable
 import pytest
@@ -36,7 +37,10 @@ from gpjax.kernels.stationary import (
     RationalQuadratic,
     White,
 )
-from gpjax.kernels.stationary.base import StationaryKernel
+from gpjax.kernels.stationary.base import (
+    StationaryKernel,
+    _check_lengthscale,
+)
 from gpjax.parameters import (
     NonNegativeReal,
     PositiveReal,
@@ -143,7 +147,9 @@ def test_init_defaults(kernel: type[StationaryKernel]):
 
 
 @pytest.mark.parametrize("kernel", [k[0] for k in TESTED_KERNELS])
-@pytest.mark.parametrize("lengthscale", LENGTHSCALES)
+@pytest.mark.parametrize(
+    "lengthscale", [*LENGTHSCALES, np.array(0.1), np.array([0.1, 0.2])]
+)
 def test_init_lengthscales(kernel: type[StationaryKernel], lengthscale):
     # We can skip the White kernel as it does not have a lengthscale
     if kernel == White:
@@ -168,6 +174,14 @@ def test_init_lengthscales(kernel: type[StationaryKernel], lengthscale):
         ValueError, match="compatible with the number of input dimensions"
     ):
         k = kernel(lengthscale=jnp.ones(2), n_dims=1)
+
+
+@pytest.mark.parametrize("lengthscale", [np.ones((2, 2)), ((0.1, 0.2), (0.3, 0.4))])
+def test_check_lengthscale_rejects_two_dimensions(lengthscale):
+    # The beartype import hook of the tests intercepts these values in the kernels,
+    # so the test calls the check that installations without beartype rely on.
+    with pytest.raises(ValueError, match="scalar or 1D array"):
+        _check_lengthscale(lengthscale)
 
 
 @pytest.mark.parametrize("kernel", [k[0] for k in TESTED_KERNELS])

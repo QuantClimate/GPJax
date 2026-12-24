@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Stationary kernels accept NumPy arrays as `lengthscale`**
+  ([#893](https://github.com/QuantClimate/GPJax/issues/893)).
+  Before, the lengthscale check raised `TypeError` for a NumPy array, although
+  the `lengthscale` annotation includes NumPy arrays.
 - **`RFF` uses the `active_dims` of its base kernel.** Before, the random
   Fourier features used all input columns. Thus a base kernel on a subset of
   the columns raised a shape error, and a base kernel with reordered columns
