@@ -109,6 +109,21 @@ def test_log_prob_standard_normal():
     assert jnp.allclose(lp, expected, atol=1e-5)
 
 
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+def test_log_prob_keeps_diagonal_covariance(monkeypatch, dtype):
+    mean = jnp.arange(3, dtype=dtype)
+    variance = jnp.array([0.25, 1.0, 4.0], dtype=dtype)
+    y = jnp.array([1.0, 0.0, -1.0], dtype=dtype)
+    dense = GaussianDistribution(mean, lx.MatrixLinearOperator(jnp.diag(variance)))
+    diagonal = GaussianDistribution(mean, lx.DiagonalLinearOperator(variance))
+
+    def fail_as_matrix(self):
+        pytest.fail("log_prob materialised a diagonal matrix")
+
+    monkeypatch.setattr(lx.DiagonalLinearOperator, "as_matrix", fail_as_matrix)
+    np.testing.assert_allclose(diagonal.log_prob(y), dense.log_prob(y), rtol=1e-6)
+
+
 @pytest.mark.parametrize("sample_shape", [(), (3,), (2, 3), (0,)])
 def test_sample_zero_dimensional_event(sample_shape):
     distribution = GaussianDistribution(
