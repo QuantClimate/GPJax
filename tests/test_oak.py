@@ -535,3 +535,79 @@ def test_order_variances_keep_a_parameter_of_the_user():
     assert kernel.order_variances is order_variances
     x = jnp.array([0.5, -0.3])
     assert jnp.isfinite(kernel(x, x))
+
+
+class TestBaseKernelActiveDims:
+    """Each base kernel acts on the input column in its active_dims."""
+
+    LENGTHSCALES = (0.5, 1.0, 3.0)
+
+    def _kernel(self, columns, order=(0, 1, 2)):
+        """OAK whose d-th lengthscale belongs to input column columns[d]."""
+        base_kernels = [
+            RBF(active_dims=[columns[d]], lengthscale=self.LENGTHSCALES[d])
+            for d in order
+        ]
+        return OrthogonalAdditiveKernel(base_kernels=base_kernels)
+
+    @pytest.fixture
+    def data(self):
+        x = jr.normal(jr.key(20261227), (12, 3))
+        y = jnp.sin(3.0 * x[:, :1]) + 0.2 * x[:, 1:2]
+        return x, y
+
+    def test_order_of_base_kernels(self, data):
+        """The kernel and its decomposition do not depend on the list order."""
+        from gpjax.kernels.additive.decompose import (
+            predict_first_order,
+            rank_first_order,
+        )
+        from gpjax.kernels.additive.sobol import sobol_indices
+
+        x, y = data
+        order = (2, 0, 1)
+        kernel = self._kernel((0, 1, 2))
+        permuted = self._kernel((0, 1, 2), order=order)
+
+        assert jnp.allclose(
+            permuted.gram(x).as_matrix(), kernel.gram(x).as_matrix(), atol=1e-10
+        )
+        assert jnp.allclose(
+            sobol_indices(permuted, x, y, 0.1), sobol_indices(kernel, x, y, 0.1)
+        )
+        assert jnp.allclose(
+            rank_first_order(permuted, x, y, 0.1),
+            rank_first_order(kernel, x, y, 0.1)[jnp.array(order)],
+        )
+        grid = jnp.linspace(-2.0, 2.0, 5)
+        for new, old in enumerate(order):
+            for actual, expected in zip(
+                predict_first_order(permuted, x, y, 0.1, dim=new, x_grid=grid),
+                predict_first_order(kernel, x, y, 0.1, dim=old, x_grid=grid),
+                strict=True,
+            ):
+                assert jnp.allclose(actual, expected)
+
+    def test_subset_of_columns(self, data):
+        """Columns outside the active_dims have no effect."""
+        x, _ = data
+        wide = jnp.insert(x, 1, 7.0, axis=1)
+        assert jnp.allclose(
+            self._kernel((0, 2, 3)).gram(wide).as_matrix(),
+            self._kernel((0, 1, 2)).gram(x).as_matrix(),
+        )
+
+    def test_no_active_dims(self, data):
+        """Without active_dims, the i-th base kernel acts on column i."""
+        x, _ = data
+        kernel = OrthogonalAdditiveKernel(
+            base_kernels=[RBF(lengthscale=ell) for ell in self.LENGTHSCALES]
+        )
+        assert jnp.allclose(
+            kernel.gram(x).as_matrix(),
+            self._kernel((0, 1, 2)).gram(x).as_matrix(),
+        )
+
+    def test_multi_dimensional_base_kernel_raises(self):
+        with pytest.raises(ValueError, match="one input dimension"):
+            OrthogonalAdditiveKernel(base_kernels=[RBF(active_dims=[0, 1])])

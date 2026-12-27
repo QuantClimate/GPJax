@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Fourier features used all input columns. Thus a base kernel on a subset of
   the columns raised a shape error, and a base kernel with reordered columns
   and one lengthscale per input gave a wrong Gram matrix without an error.
+- **`OrthogonalAdditiveKernel` uses the `active_dims` of its base kernels.**
+  Before, the i-th base kernel always acted on input column i. Thus base
+  kernels in another order gave a wrong Gram matrix without an error, and base
+  kernels on a subset of the columns raised a shape error. `sobol_indices`,
+  `rank_first_order` and `predict_first_order` had the same defect. A base
+  kernel on more than one column now raises a `ValueError`.
 
 ## [1.5.0] — 2026-12-20
 
