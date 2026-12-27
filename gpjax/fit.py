@@ -903,8 +903,8 @@ def _check_natgrad_lr(
     Raises:
         TypeError: If ``natgrad_lr`` is neither a float, an int, a 0-d JAX array, nor
             a callable schedule.
-        ValueError: If ``natgrad_lr`` is non-positive, or exceeds $1$ for a
-            ``DualVariationalGaussian``.
+        ValueError: If ``natgrad_lr`` is non-finite, non-positive, or exceeds $1$
+            for a ``DualVariationalGaussian``.
 
     Notes:
         A 0-d JAX array is accepted, because the driver immediately does
@@ -945,6 +945,9 @@ def _check_natgrad_lr(
     if isinstance(natgrad_lr, jax.core.Tracer):
         return
 
+    if not isinstance(natgrad_lr, int) and not np.isfinite(natgrad_lr):
+        raise ValueError(f"Expected natgrad_lr to be finite. Got {natgrad_lr}.")
+
     if natgrad_lr <= 0:
         raise ValueError(f"Expected natgrad_lr to be positive. Got {natgrad_lr}.")
 
@@ -977,7 +980,7 @@ def _check_natgrad_schedule(
             the trajectory is unknown, and the schedule is left unexamined.
 
     Raises:
-        ValueError: If the schedule is non-positive anywhere in the first
+        ValueError: If the schedule is non-finite or non-positive in the first
             ``num_iters`` iterations, or exceeds $1$ there for a
             ``DualVariationalGaussian``.
     """
@@ -998,6 +1001,12 @@ def _check_natgrad_schedule(
         rates = jnp.asarray(natgrad_lr(jnp.arange(num_iters)))
     except (TypeError, ValueError, IndexError):
         return
+
+    if not jnp.all(jnp.isfinite(rates)):
+        raise ValueError(
+            "Expected natgrad_lr to be finite. The supplied schedule returns a "
+            f"non-finite value within the first {num_iters} iterations."
+        )
 
     smallest = float(jnp.min(rates))
     if smallest <= 0.0:

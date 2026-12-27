@@ -1186,6 +1186,14 @@ def test_check_natgrad_lr_invalid_value(natgrad_lr: float) -> None:
         _check_natgrad_lr(natgrad_lr)
 
 
+@pytest.mark.parametrize("rate", [np.nan, np.inf])
+def test_check_natgrad_lr_rejects_nonfinite_scalars(rate: float) -> None:
+    """A scalar rate must be finite, including a zero-dimensional array."""
+    for value in (rate, jnp.float32(rate), jnp.float64(rate)):
+        with pytest.raises(ValueError, match="natgrad_lr to be finite"):
+            _check_natgrad_lr(value)
+
+
 def test_fit_freeze_kernel_variance() -> None:
     """Test that fit can freeze kernel variance parameter using paramax.non_trainable."""
     key = jr.key(42)
@@ -1517,6 +1525,29 @@ def test_check_natgrad_schedule_rejects_non_positive_rates() -> None:
     _check_natgrad_lr(touches_zero, dual, 5)
     # And without ``num_iters`` nothing is examined, as documented.
     _check_natgrad_lr(crosses_zero, dual)
+
+
+@pytest.mark.parametrize("rate", [np.nan, np.inf])
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+def test_fit_natgrads_rejects_nonfinite_schedule(rate: float, dtype) -> None:
+    """Check the last update, even when all previous rates are valid."""
+    moment, D = _svgp_setup(n_data=10)
+    rates = jnp.array([0.5, 0.25, rate], dtype=dtype)
+
+    def schedule(step):
+        return rates[step]
+
+    _check_natgrad_lr(schedule, moment, 2)
+    with pytest.raises(ValueError, match="natgrad_lr to be finite"):
+        fit_natgrads(
+            model=moment,
+            objective=_negative_elbo,
+            train_data=D,
+            optim=ox.adam(0.05),
+            natgrad_lr=schedule,
+            num_iters=3,
+            verbose=False,
+        )
 
 
 def test_fit_natgrads_rejects_a_schedule_that_decays_through_zero() -> None:
