@@ -161,7 +161,7 @@ def sobol_indices(
     lengthscales = kernel._lengthscales
     variances = kernel._variances
     integral_matrices = jax.vmap(_sobol_integral_matrix)(
-        x_train.T, lengthscales, variances
+        kernel._base_inputs(x_train).T, lengthscales, variances
     )  # (D, N, N)
 
     # Matrix-level Newton-Girard: E_d[i,j] = sum over size-d subsets

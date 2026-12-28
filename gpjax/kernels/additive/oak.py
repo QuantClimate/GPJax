@@ -137,7 +137,9 @@ class OrthogonalAdditiveKernel(AbstractKernel):
     Args:
         base_kernels: List of D one-dimensional base kernels (typically RBF
             with active_dims=[i] for each dimension i). Each must have
-            lengthscale and variance attributes.
+            lengthscale and variance attributes. A base kernel acts on the
+            input column in its active_dims; the i-th base kernel acts on
+            column i if it has no active_dims.
         max_order: Maximum interaction order (D_tilde). Defaults to D.
             Must be <= D.
         order_variances: Initial order variances of shape (max_order + 1,).
@@ -186,6 +188,12 @@ class OrthogonalAdditiveKernel(AbstractKernel):
                 f"max_order ({max_order}) must be <= number of base kernels "
                 f"({num_dimensions})."
             )
+        for base_kernel in base_kernels:
+            if base_kernel.n_dims not in (None, 1):
+                raise ValueError(
+                    "Each base kernel must act on one input dimension, got "
+                    f"active_dims={base_kernel.active_dims}."
+                )
 
         self.base_kernels = tuple(base_kernels)
         self.max_order = max_order
@@ -200,6 +208,14 @@ class OrthogonalAdditiveKernel(AbstractKernel):
             self.order_variances = NonNegativeReal(order_variances)
 
         super().__init__(compute_engine=compute_engine)
+
+    def _base_inputs(self, x: Float[Array, "*N P"]) -> Float[Array, "*N D"]:
+        """Select the input column of each base kernel, in the order of the kernels."""
+        columns = [
+            x[..., i] if k.active_dims == slice(None) else k.slice_input(x)[..., 0]
+            for i, k in enumerate(self.base_kernels)
+        ]
+        return jnp.stack(columns, axis=-1)
 
     @property
     def _lengthscales(self) -> Float[Array, " D"]:
@@ -219,8 +235,8 @@ class OrthogonalAdditiveKernel(AbstractKernel):
 
     def __call__(
         self,
-        x: Float[Array, " D"],
-        y: Float[Array, " D"],
+        x: Float[Array, " P"],
+        y: Float[Array, " P"],
     ) -> ScalarFloat:
         r"""Evaluate the OAK kernel on a pair of inputs.
 
@@ -228,15 +244,18 @@ class OrthogonalAdditiveKernel(AbstractKernel):
         combines via Newton-Girard recursion weighted by order variances.
 
         Args:
-            x: Left input of shape (D,).
-            y: Right input of shape (D,).
+            x: Left input of shape (P,).
+            y: Right input of shape (P,).
 
         Returns:
             Scalar kernel value.
         """
         # Constrained kernel per dimension (vmapped over all D simultaneously)
         per_dim_values = jax.vmap(_constrained_se_kernel)(
-            x, y, self._lengthscales, self._variances
+            self._base_inputs(x),
+            self._base_inputs(y),
+            self._lengthscales,
+            self._variances,
         )
 
         # Elementary symmetric polynomials via Newton-Girard recursion

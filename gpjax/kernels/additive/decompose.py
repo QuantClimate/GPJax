@@ -70,7 +70,8 @@ def rank_first_order(
         noise_variance: Observation noise variance.
 
     Returns:
-        Array of shape (D,) with unnormalised importance scores.
+        Array of shape (D,) with unnormalised importance scores, in the order
+        of the base kernels.
     """
     from gpjax.kernels.additive.sobol import _sobol_integral_matrix
 
@@ -81,7 +82,7 @@ def rank_first_order(
     order_variances = val(kernel.order_variances)
 
     integral_matrices = jax.vmap(_sobol_integral_matrix)(
-        x_train.T, lengthscales, variances
+        kernel._base_inputs(x_train).T, lengthscales, variances
     )  # (D, N, N)
 
     scores = jax.vmap(lambda M_d: alpha @ M_d @ alpha)(integral_matrices)
@@ -132,7 +133,7 @@ def predict_first_order(
         x_train: Training inputs of shape (N, D).
         y_train: Training targets of shape (N, 1).
         noise_variance: Observation noise variance.
-        dim: Feature dimension index.
+        dim: Index of the base kernel of the component.
         x_grid: 1-D evaluation grid of shape (M,).
 
     Returns:
@@ -149,7 +150,11 @@ def predict_first_order(
 
     # K_star: (M, N) cross-covariance between grid and training points
     K_star = _build_first_order_cross_covariance(
-        x_grid, x_train[:, dim], lengthscale_dim, variance_dim, first_order_variance
+        x_grid,
+        kernel._base_inputs(x_train)[:, dim],
+        lengthscale_dim,
+        variance_dim,
+        first_order_variance,
     )
 
     # Posterior mean: K_star @ alpha
