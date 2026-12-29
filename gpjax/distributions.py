@@ -219,8 +219,15 @@ class GaussianDistribution(Distribution):
         # than raising an error when the matrix is singular, which is essential
         # for MCMC samplers that must evaluate the density at rejected proposals.
         L = cholesky_factor(sigma)
-        log_det = 2.0 * jnp.sum(jnp.log(jnp.diag(L.as_matrix())))
-        L_inv_diff = jsp.linalg.solve_triangular(L.as_matrix(), diff, lower=True)
+        if (
+            isinstance(L, lx.DiagonalLinearOperator)
+            and diff.shape == lx.diagonal(L).shape
+        ):
+            log_det = logdet_from_factor(L)
+            L_inv_diff = diff / lx.diagonal(L)
+        else:
+            log_det = 2.0 * jnp.sum(jnp.log(jnp.diag(L.as_matrix())))
+            L_inv_diff = jsp.linalg.solve_triangular(L.as_matrix(), diff, lower=True)
         return -0.5 * (
             n * jnp.log(2.0 * jnp.pi) + log_det + jnp.dot(L_inv_diff, L_inv_diff)
         )
