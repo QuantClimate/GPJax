@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`fit_natgrads` rejects non-finite learning rates.** With `safe=True`,
+  it checks scalar rates and the values of vectorised schedules in the
+  requested iterations. A non-finite final step could return a model with
+  invalid parameters even when the loss history was finite.
 - **`RFF` uses the `active_dims` of its base kernel.** Before, the random
   Fourier features used all input columns. Thus a base kernel on a subset of
   the columns raised a shape error, and a base kernel with reordered columns
