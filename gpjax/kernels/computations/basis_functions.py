@@ -55,6 +55,8 @@ class BasisFunctionComputation(AbstractKernelComputation):
         Returns:
             A matrix of shape $N \times L$ representing the random fourier features where $L = 2M$.
         """
+        # The base kernel acts on its active dimensions only.
+        x = kernel.base_kernel.slice_input(x)
         # `frequencies` are draws at lengthscale 1.
         x = x / val(kernel.base_kernel.lengthscale)
         z = jnp.matmul(x, kernel.frequencies.T)
