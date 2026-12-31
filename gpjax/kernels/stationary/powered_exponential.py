@@ -98,10 +98,11 @@ class PoweredExponential(StationaryKernel):
     def __call__(
         self, x: Float[Array, " D"], y: Float[Array, " D"]
     ) -> Float[Array, ""]:
-        x = self.slice_input(x) / val(self.lengthscale)
-        y = self.slice_input(y) / val(self.lengthscale)
+        tau = euclidean_distance(
+            self.slice_input(x), self.slice_input(y), val(self.lengthscale)
+        )
         power_val = val(self.power)
-        K = val(self.variance) * jnp.exp(-(euclidean_distance(x, y) ** power_val))
+        K = val(self.variance) * jnp.exp(-(tau**power_val))
         return K.squeeze()
 
 

@@ -45,9 +45,9 @@ class Matern52(StationaryKernel):
     def __call__(
         self, x: Float[Array, " D"], y: Float[Array, " D"]
     ) -> Float[Array, ""]:
-        x = self.slice_input(x) / val(self.lengthscale)
-        y = self.slice_input(y) / val(self.lengthscale)
-        tau = euclidean_distance(x, y)
+        tau = euclidean_distance(
+            self.slice_input(x), self.slice_input(y), val(self.lengthscale)
+        )
         K = (
             val(self.variance)
             * (1.0 + jnp.sqrt(5.0) * tau + 5.0 / 3.0 * jnp.square(tau))

@@ -41,9 +41,10 @@ class RBF(StationaryKernel):
     name: ClassVar[str] = "RBF"
 
     def __call__(self, x: Float[Array, " D"], y: Float[Array, " D"]) -> ScalarFloat:
-        x = self.slice_input(x) / val(self.lengthscale)
-        y = self.slice_input(y) / val(self.lengthscale)
-        K = val(self.variance) * jnp.exp(-0.5 * squared_distance(x, y))
+        tau2 = squared_distance(
+            self.slice_input(x), self.slice_input(y), val(self.lengthscale)
+        )
+        K = val(self.variance) * jnp.exp(-0.5 * tau2)
         return K.squeeze()
 
     @property

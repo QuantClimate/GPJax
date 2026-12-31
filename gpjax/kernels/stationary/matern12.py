@@ -45,9 +45,10 @@ class Matern12(StationaryKernel):
     name: ClassVar[str] = "Matérn12"
 
     def __call__(self, x: Float[Array, " D"], y: Float[Array, " D"]) -> ScalarFloat:
-        x = self.slice_input(x) / val(self.lengthscale)
-        y = self.slice_input(y) / val(self.lengthscale)
-        K = val(self.variance) * jnp.exp(-euclidean_distance(x, y))
+        tau = euclidean_distance(
+            self.slice_input(x), self.slice_input(y), val(self.lengthscale)
+        )
+        K = val(self.variance) * jnp.exp(-tau)
         return K.squeeze()
 
     @property

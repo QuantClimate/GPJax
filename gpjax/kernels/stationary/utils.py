@@ -47,27 +47,48 @@ def build_student_t_distribution(
     )
 
 
-def squared_distance(x: Float[Array, " D"], y: Float[Array, " D"]) -> ScalarFloat:
+def squared_distance(
+    x: Float[Array, " D"],
+    y: Float[Array, " D"],
+    lengthscale: Float[Array, "#D"] | ScalarFloat | None = None,
+) -> ScalarFloat:
     r"""Compute the squared distance between a pair of inputs.
 
     Args:
         x (Float[Array, " D"]): First input.
         y (Float[Array, " D"]): Second input.
+        lengthscale: Optional lengthscale, shared or per coordinate.
 
     Returns:
         ScalarFloat: The squared distance between the inputs.
     """
-    return jnp.sum((x - y) ** 2)
+    if lengthscale is None:
+        return jnp.sum((x - y) ** 2)
+
+    # Subtract before scaling so nearby inputs retain their separation.
+    # Halve both numerator and denominator to leave room for opposite signs
+    # near the dtype limit, unless the lengthscale itself could underflow.
+    factor = jnp.where(lengthscale >= 1, 0.5, 1.0).astype(
+        jnp.result_type(x, y, lengthscale)
+    )
+    delta = (x * factor - y * factor) / (lengthscale * factor)
+    return jnp.sum(delta**2)
 
 
-def euclidean_distance(x: Float[Array, " D"], y: Float[Array, " D"]) -> ScalarFloat:
+def euclidean_distance(
+    x: Float[Array, " D"],
+    y: Float[Array, " D"],
+    lengthscale: Float[Array, "#D"] | ScalarFloat | None = None,
+) -> ScalarFloat:
     r"""Compute the euclidean distance between a pair of inputs.
 
     Args:
         x (Float[Array, " D"]): First input.
         y (Float[Array, " D"]): Second input.
+        lengthscale: Optional lengthscale, shared or per coordinate.
 
     Returns:
         ScalarFloat: The euclidean distance between the inputs.
     """
-    return jnp.sqrt(jnp.maximum(squared_distance(x, y), C.EUCLIDEAN_DISTANCE_FLOOR))
+    distance = squared_distance(x, y, lengthscale)
+    return jnp.sqrt(jnp.maximum(distance, C.EUCLIDEAN_DISTANCE_FLOOR))
