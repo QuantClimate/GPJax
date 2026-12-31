@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Stationary kernels preserve small separations at large offsets.** RBF,
+  Matérn, PoweredExponential and RationalQuadratic now scale the separation
+  of the coordinates. Previously, scaling could make two distinct
+  points have the same coordinates and give them too much covariance.
+
 - **`RFF` uses the `active_dims` of its base kernel.** Before, the random
   Fourier features used all input columns. Thus a base kernel on a subset of
   the columns raised a shape error, and a base kernel with reordered columns

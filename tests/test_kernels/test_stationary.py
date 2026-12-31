@@ -228,6 +228,35 @@ def test_cross_covariance(test_init: StationaryKernel, n_a: int, n_b: int):
     assert Kxy.shape == (n_a, n_b)
 
 
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+@pytest.mark.parametrize(
+    "kernel", [RBF, Matern12, Matern32, Matern52, PoweredExponential, RationalQuadratic]
+)
+def test_gram_preserves_small_distances_after_translation(kernel, dtype):
+    """A common offset must not change the covariance of distinct inputs."""
+    k = kernel(
+        active_dims=[1, 2],
+        lengthscale=jnp.array([3.0, 5.0], dtype=dtype),
+        variance=jnp.array(1.0, dtype=dtype),
+    )
+    x = jnp.array([[-1.0, 0.0, 0.0], [3.0, 1.0, -1.0]], dtype=dtype)
+    # Unit differences remain exactly representable at this offset.
+    offset = 2 ** jnp.finfo(dtype).nmant
+    shifted = x + jnp.array([0.0, offset, -offset], dtype=dtype)
+    expected = k.gram(x).as_matrix()
+    actual = k.gram(shifted).as_matrix()
+    assert actual.dtype == expected.dtype
+    assert jnp.allclose(actual, expected)
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+def test_rbf_opposite_sign_inputs_do_not_overflow(dtype):
+    """The scaled separation is two even when the raw difference overflows."""
+    x = jnp.array([0.75 * jnp.finfo(dtype).max], dtype=dtype)
+    k = RBF(lengthscale=x, variance=jnp.array(1.0, dtype=dtype))
+    assert jnp.allclose(k(x, -x), jnp.exp(-2.0))
+
+
 def test_white_kernel_has_no_lengthscale_leaf():
     """Regression test for issue #695.
 

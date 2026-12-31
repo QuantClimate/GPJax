@@ -86,10 +86,9 @@ class RationalQuadratic(StationaryKernel):
         super().__init__(active_dims, lengthscale, variance, n_dims, compute_engine)
 
     def __call__(self, x: Float[Array, " D"], y: Float[Array, " D"]) -> ScalarFloat:
-        x = self.slice_input(x) / val(self.lengthscale)
-        y = self.slice_input(y) / val(self.lengthscale)
-        alpha_val = val(self.alpha)
-        K = val(self.variance) * (1 + 0.5 * squared_distance(x, y) / alpha_val) ** (
-            -alpha_val
+        tau2 = squared_distance(
+            self.slice_input(x), self.slice_input(y), val(self.lengthscale)
         )
+        alpha_val = val(self.alpha)
+        K = val(self.variance) * (1 + 0.5 * tau2 / alpha_val) ** (-alpha_val)
         return K.squeeze()
