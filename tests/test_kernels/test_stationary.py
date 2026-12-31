@@ -229,6 +229,17 @@ def test_cross_covariance(test_init: StationaryKernel, n_a: int, n_b: int):
 
 
 @pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+@pytest.mark.parametrize("kernel", [RBF, Matern32])
+def test_length_one_scale_is_isotropic(kernel, dtype):
+    """A length-one array must scale every coordinate like a scalar."""
+    x = jnp.array([0.0, 1.0], dtype=dtype)
+    y = jnp.array([1.0, 2.0], dtype=dtype)
+    scale = jnp.array([3.0], dtype=dtype)
+    expected = kernel(lengthscale=scale[0])(x, y)
+    assert jnp.allclose(kernel(lengthscale=scale)(x, y), expected)
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
 @pytest.mark.parametrize(
     "kernel", [RBF, Matern12, Matern32, Matern52, PoweredExponential, RationalQuadratic]
 )

@@ -50,7 +50,7 @@ def build_student_t_distribution(
 def squared_distance(
     x: Float[Array, " D"],
     y: Float[Array, " D"],
-    lengthscale: Float[Array, " D"] | ScalarFloat | None = None,
+    lengthscale: Float[Array, "#D"] | ScalarFloat | None = None,
 ) -> ScalarFloat:
     r"""Compute the squared distance between a pair of inputs.
 
@@ -78,7 +78,7 @@ def squared_distance(
 def euclidean_distance(
     x: Float[Array, " D"],
     y: Float[Array, " D"],
-    lengthscale: Float[Array, " D"] | ScalarFloat | None = None,
+    lengthscale: Float[Array, "#D"] | ScalarFloat | None = None,
 ) -> ScalarFloat:
     r"""Compute the euclidean distance between a pair of inputs.
 
