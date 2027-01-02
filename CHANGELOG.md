@@ -68,6 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   covariances** ([#709](https://github.com/QuantClimate/GPJax/issues/709)).
   Before, the Cholesky triangular solve raised `NotImplementedError` because
   `lx.has_unit_diagonal` was not registered for these operators.
+- Stationary kernels accept a NumPy array as the lengthscale. Before, they
+  raised a `TypeError` that said the array is not array-like.
 
 ## [1.3.0] — 2026-12-06
 
