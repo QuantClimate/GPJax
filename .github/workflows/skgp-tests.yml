@@ -31,9 +31,12 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         python-version: ["3.12", "3.13", "3.14", "3.15"]
         exclude:
-          # macOS runs a subset, as in GPJax's tests.yml.
+          # Test all Python versions on Ubuntu, and only the latest supported
+          # version on macOS, matching GPJax's tests.yml.
           - os: macos-latest
             python-version: "3.12"
+          - os: macos-latest
+            python-version: "3.13"
           - os: macos-latest
             python-version: "3.15"
 
