@@ -21,6 +21,13 @@ jobs:
       matrix:
         os: ["ubuntu-latest", "macos-latest"]
         python-version: ["3.12", "3.13", "3.14"]
+        exclude:
+          # Test all Python versions on Ubuntu, and only the latest supported
+          # version on macOS, to stay within GitHub's 5-job macOS concurrency cap.
+          - os: macos-latest
+            python-version: "3.12"
+          - os: macos-latest
+            python-version: "3.13"
       fail-fast: true
     runs-on: ${{ matrix.os }}
     steps:
